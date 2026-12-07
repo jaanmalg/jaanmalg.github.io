@@ -225,6 +225,8 @@ aside.drawer{position:fixed;top:0;right:0;bottom:0;width:min(540px,100%);backgro
 .mi-b{white-space:pre-wrap;font-size:13px;line-height:1.5;background:var(--surface-2);border-radius:8px;padding:10px 12px;margin:0 0 8px 26px;max-height:420px;overflow:auto}
 .mi .row{padding:0 0 10px 26px}
 .compose textarea{min-height:220px}
+.mtbl tr.tot td{border-top:2px solid var(--line);font-weight:600}
+.mtbl td.num,.mtbl th{white-space:nowrap}
 .sigc{display:flex;gap:18px;margin:14px 0 4px;padding:12px 0 0;white-space:normal;font-family:Georgia,"Times New Roman",serif;color:var(--ink)}
 .sigc-l{padding-right:18px;border-right:1px solid var(--line)}
 .sigc-n{font-size:15px}.sigc-r{font-size:9.5px;letter-spacing:2px;color:var(--ink-3)}
@@ -404,7 +406,7 @@ const PRIS=["A+","A","B","C","D"];
 const ACT=[["email","Письмо"],["reply","Ответ клиента"],["call","Звонок"],["meeting","Встреча"],["sample","Образец"],["note","Заметка"]];
 const ACT_L=Object.fromEntries(ACT);
 const SKUS=[["c555","Cube 5×5×5 cm",0.50,24],["c565","Cube 5×6×5 cm",0.55,20],["col","Collins 3,5×3,5×13 cm",0.55,20],["sph","Sphere 6,5 cm",1.30,9],["c436","Custom 4,3×4,3×6,3 cm",0.70,0]];
-const DEF={sampleDays:3,followUpDays:7,atRiskWeeks:4,dormantWeeks:6,riskRecontactDays:7};
+const DEF={sampleDays:3,followUpDays:7,atRiskWeeks:4,dormantWeeks:6,riskRecontactDays:7,deliveryFee:8,vatRate:24};
 const CUST=["trial","repeat","regular"];
 const DOW=["воскресенье","понедельник","вторник","среда","четверг","пятница","суббота"];
 const MON=["января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"];
@@ -590,6 +592,16 @@ function render(){
 /* ---------- view: today ---------- */
 function tasksFor(){return S.venues.filter(v=>!v.archive&&v.nextAction).map(v=>({v})).sort((a,b)=>(a.v.nextActionAt||"9").localeCompare(b.v.nextActionAt||"9"));}
 function orderSumEur(o){return SKUS.reduce((a,k)=>a+((o.items||{})[k[0]]||0)*k[2],0);}
+/* деньги с доставкой: доставка за каждый заказ + KM на товар и доставку (ставки — в «Правилах») */
+const delivFee=()=>{const n=Number(S.settings&&S.settings.deliveryFee);return n>=0&&!isNaN(n)?n:8;};
+const vatRate=()=>{const n=Number(S.settings&&S.settings.vatRate);return (n>=0&&!isNaN(n)?n:24)/100;};
+function money(os){const goods=os.reduce((a,o)=>a+orderSumEur(o),0),del=os.length*delivFee(),net=goods+del,vat=net*vatRate();return {n:os.length,goods,del,net,vat,gross:net+vat};}
+const MONN=["Январь","Февраль","Март","Апрель","Май","Июнь","Июль","Август","Сентябрь","Октябрь","Ноябрь","Декабрь"];
+function moneyTable(rows,head){
+  const tot=money(rows.flatMap(r=>r.os)),vp=Math.round(vatRate()*100);
+  const tr=(l,m,b)=>`<tr${b?' class="tot"':""}><td>${l}</td><td class="num">${m.n}</td><td class="num">${eur(m.goods)}</td><td class="num">${eur(m.del)}</td><td class="num">${eur(m.net)}</td><td class="num">${eur(m.vat)}</td><td class="num"><b>${eur(m.gross)}</b></td></tr>`;
+  return `<div class="tbl-wrap"><table class="mtbl"><thead><tr><th>${head}</th><th>Заказов</th><th>Товар</th><th>Доставка</th><th>Без KM</th><th>KM ${vp}%</th><th>С KM</th></tr></thead><tbody>${rows.map(r=>tr(r.l,money(r.os))).join("")}${rows.length>1?tr("Итого",tot,true):""}</tbody></table></div>`;
+}
 function todayQueue(H){
   const t=today(),wk=addDays(t,7),Q=new Map();
   const add=(v,o)=>{if(!v||v.archive) return;const q=Q.get(v.id)||{v,items:[],u:"week",due:""};q.items.push(o);
@@ -782,7 +794,7 @@ function viewStats(){
   const riskW=S.settings.atRiskWeeks;
   const atRisk=cust.filter(v=>v.relation==="at_risk"||(v.lastOrderAt&&daysSince(v.lastOrderAt)>=riskW*7&&v.relation!=="lost"&&v.relation!=="dormant"));
   const lostish=cust.filter(v=>v.relation==="lost"||v.relation==="dormant");
-  const rev=D.ord.reduce((a,o)=>a+orderSumEur(o),0);
+  const rev=D.ord.reduce((a,o)=>a+orderSumEur(o),0),M=money(D.ord);
   const nOrd=D.ord.length;
   const byV={};for(const o of D.ordAll){(byV[o.venueId]=byV[o.venueId]||[]).push(o);}
   const withOrd=Object.keys(byV).length,with2=Object.values(byV).filter(a=>a.length>=2).length;
@@ -794,17 +806,22 @@ function viewStats(){
   if(fixTask) h+=`<div class="banner warn">${ic("spark",16)}Заказы ещё проверяются (есть задача «${esc(fixTask.text)}»). Суммы и даты пока предварительные.</div>`;
   h+=`<div class="kpis">
     <div class="kpi"><div class="eyebrow">Клиенты</div><div class="v">${cust.length}</div><div class="s">под риском ${atRisk.length} · спящие и потерянные ${lostish.length}</div></div>
-    <div class="kpi"><div class="eyebrow">Выручка · ${perL}</div><div class="v">${eur0(rev)}</div><div class="s">${nOrd} заказ(ов), без НДС и доставки</div></div>
+    <div class="kpi"><div class="eyebrow">Выручка · ${perL}</div><div class="v">${eur0(rev)}</div><div class="s">${nOrd} заказ(ов), товар без KM · + доставка ${eur0(M.del)} · всего с KM <b>${eur0(M.gross)}</b></div></div>
     <div class="kpi"><div class="eyebrow">Средний заказ</div><div class="v">${nOrd?eur0(rev/nOrd):"—"}</div><div class="s">${nOrd?nf(D.ord.reduce((a,o)=>a+SKUS.reduce((b,k)=>b+((o.items||{})[k[0]]||0),0),0)/nOrd)+" шт. в среднем":"заказов нет"}</div></div>
     <div class="kpi"><div class="eyebrow">Первый → второй заказ</div><div class="v">${pctS(with2,withOrd)}</div><div class="s">${with2} из ${withOrd} заказавших · по заказам в CRM</div></div>
   </div>`;
   /* revenue by week */
-  const wk=D.weeks.map(w=>{const os=D.ordAll.filter(o=>o.deliveryDate&&monday(o.deliveryDate)===w);return {w,eur:os.reduce((a,o)=>a+orderSumEur(o),0),n:os.length};});
-  S.stCharts={rev:{labels:D.weeks.map(w=>fmt(addDays(w,3))),series:[{name:"Выручка",c:"s1",vals:wk.map(x=>x.eur),f:eur0}],extra:wk.map(x=>x.n+" заказ(ов)"),yf:eur0}};
+  const wk=D.weeks.map(w=>{const os=D.ordAll.filter(o=>o.deliveryDate&&monday(o.deliveryDate)===w);return {w,os,eur:os.reduce((a,o)=>a+orderSumEur(o),0),del:os.length*delivFee(),n:os.length};});
+  S.stCharts={rev:{labels:D.weeks.map(w=>fmt(addDays(w,3))),series:[{name:"Товар",c:"s1",vals:wk.map(x=>x.eur),f:eur0},{name:"Доставка",c:"s2",vals:wk.map(x=>x.del),f:eur0}],extra:wk.map(x=>x.n+" заказ(ов) · с KM "+eur0(money(x.os).gross)),yf:eur0}};
+  const mk={};for(const o of D.ord){if(!o.deliveryDate) continue;const k=o.deliveryDate.slice(0,7);(mk[k]=mk[k]||[]).push(o);}
+  const months=Object.keys(mk).sort().reverse().map(k=>({l:`${MONN[+k.slice(5,7)-1]} ${k.slice(0,4)}`,os:mk[k]}));
   h+=`<div class="stats-grid">
-  <div class="panel wide"><div class="sec-h" style="margin:0"><h2>Выручка по неделям доставки</h2><span class="small muted">по прайсу, без НДС · подпись — четверг недели</span></div>
+  <div class="panel wide"><div class="sec-h" style="margin:0"><h2>Выручка по неделям доставки</h2><span class="small muted">товар по прайсу и доставка ${eur(delivFee())} за заказ, без KM · подпись — четверг недели</span></div>
+    <div class="lgd"><span><i class="sw s1"></i>Товар</span><span><i class="sw s2"></i>Доставка</span></div>
     <div class="chart" data-chart="rev" style="height:230px"></div>
-    <details class="data"><summary>Таблица</summary><div class="tbl-wrap" style="margin-top:8px"><table><thead><tr><th>Неделя (чт)</th><th>Заказов</th><th>Выручка</th></tr></thead><tbody>${wk.slice().reverse().map(x=>`<tr><td>${fmt(addDays(x.w,3))}</td><td class="num">${x.n}</td><td class="num">${eur0(x.eur)}</td></tr>`).join("")}</tbody></table></div></details>
+    <details class="data" open><summary>По неделям</summary><div style="margin-top:8px">${moneyTable(wk.filter(x=>x.n).reverse().map(x=>({l:fmt(addDays(x.w,3)),os:x.os})),"Неделя (чт)")}</div></details>
+    <details class="data" open><summary>По месяцам · ${perL}</summary><div style="margin-top:8px">${months.length?moneyTable(months,"Месяц"):'<p class="small muted">Заказов с датой в периоде нет.</p>'}</div></details>
+    <p class="small muted">Доставка ${eur(delivFee())} + KM ${Math.round(vatRate()*100)}% = ${eur(delivFee()*(1+vatRate()))} за каждый заказ. KM считается с товара и доставки. Ставки меняются в «Правилах».</p>
     ${undated||customOnly?`<p class="small muted">${undated?`Заказов без даты: ${undated} — в график не попали, в «Всё время» учтены. `:""}${customOnly?`Нестандартных заказов без цены: ${customOnly} — в суммах их нет.`:""}</p>`:""}
   </div>`;
   /* funnel */
@@ -990,6 +1007,8 @@ function viewSettings(){
   ${row("atRiskWeeks","«Под риском» после","недель без заказа")}
   ${row("dormantWeeks","«Спящий» после","недель без заказа")}
   ${row("riskRecontactDays","Не напоминать о клиенте под риском","дней после последнего контакта")}
+  ${row("deliveryFee","Доставка за заказ","€ без KM — для статистики")}
+  ${row("vatRate","KM (käibemaks)","% — для статистики")}
   </div><div class="row"><button class="btn primary" data-act="saveSettings">Сохранить правила</button><span class="small muted">Ваша норма — заказ раз в 2–3 недели.</span></div></div>`;
 }
 
@@ -1066,7 +1085,7 @@ function panelHTML(v,thu,lang,tk){
     <div class="skus">${SKUS.map(s=>`<span>${s[1]} <span class="pk">${eur(s[2])}</span></span><input type="number" min="0" step="1" id="o-${s[0]}" data-sku="${s[0]}" placeholder="шт" value="${it[s[0]]||""}" aria-label="${s[1]}, штук"><span class="pk" id="pk-${s[0]}">${s[3]?"пачка "+s[3]:"поштучно"}</span>`).join("")}</div>
     <label class="f">Другое (кастом, блоки)<input type="text" id="o-custom" placeholder="Например: 150 шт 4,3×4,3×6,3" value="${eo?esc(eo.custom||""):""}"></label>
     <label class="f">Заметка${eo?`<textarea id="o-note" rows="3">${esc(eo.note||"")}</textarea>`:`<input type="text" id="o-note" placeholder="Канал заказа, особые условия">`}</label>
-    <p class="small mono" id="o-sum">Товар: 0,00 € + доставка 8,00 € (без НДС)</p>
+    <p class="small mono" id="o-sum">Товар: 0,00 € + доставка ${eur(delivFee())} (без KM)</p>
     <div class="row"><button class="btn primary" data-act="saveOrder">${eo?"Сохранить изменения":"Добавить заказ"}</button>${eo?`<button class="btn ghost" data-act="cancelEditOrder">Отмена</button>`:""}</div></div>`;
   }
   if(S.panel==="tpl"){
@@ -1088,7 +1107,7 @@ function orderSum(){
   let sum=0;
   for(const s of SKUS){const el=$("#o-"+s[0]);const q=el?Number(el.value)||0:0;sum+=q*s[2];
     const pk=$("#pk-"+s[0]);if(pk) pk.textContent=q?packStr(q,s[3]):`${s[3]?"пачка "+s[3]:"поштучно"}`;}
-  const el=$("#o-sum");if(el) el.textContent=`Товар: ${eur(sum)} + доставка 8,00 € (без НДС)`;
+  const el=$("#o-sum");if(el) el.textContent=`Товар: ${eur(sum)} + доставка ${eur(delivFee())} (без KM)`;
 }
 
 /* ---------- geo: Tallinn outline (OpenStreetMap, simplified) ---------- */
