@@ -225,6 +225,11 @@ aside.drawer{position:fixed;top:0;right:0;bottom:0;width:min(540px,100%);backgro
 .mi-b{white-space:pre-wrap;font-size:13px;line-height:1.5;background:var(--surface-2);border-radius:8px;padding:10px 12px;margin:0 0 8px 26px;max-height:420px;overflow:auto}
 .mi .row{padding:0 0 10px 26px}
 .compose textarea{min-height:220px}
+.sigc{display:flex;gap:18px;margin:14px 0 4px;padding:12px 0 0;white-space:normal;font-family:Georgia,"Times New Roman",serif;color:var(--ink)}
+.sigc-l{padding-right:18px;border-right:1px solid var(--line)}
+.sigc-n{font-size:15px}.sigc-r{font-size:9.5px;letter-spacing:2px;color:var(--ink-3)}
+.sigc-c{font-size:12px;margin-top:6px;line-height:1.5;color:var(--ink-2)}
+.sigc-logo{font-size:20px;letter-spacing:6px}.sigc-t{font-size:13px;font-style:italic;margin-top:6px}.sigc-s{font-size:11px;color:var(--ink-3)}
 .mailbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .ti>*{grid-column:2}
 .ti .d{font-size:12px;color:var(--ink-3)}
@@ -1492,13 +1497,28 @@ function mailUnread(){return S.emails.filter(m=>m.direction==="in"&&!m.read&&(m.
 function fmtDT(iso){const d=new Date(iso);if(isNaN(d)) return "";return `${d.getDate()} ${MON[d.getMonth()]}${d.getFullYear()!==new Date().getFullYear()?" "+d.getFullYear():""}, ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`;}
 function mailWho(m){const x=m.direction==="out"?(m.to||[])[0]:m.from;if(!x) return "";const n=(m.direction==="out"?(m.to||[]).length:1);return (x.name||x.address)+(n>1?" +"+(n-1):"");}
 function venueOptions(sel){return `<option value="">— не привязано —</option>`+S.venues.slice().sort((a,b)=>(a.name||"").localeCompare(b.name||"")).map(v=>`<option value="${v.id}" ${v.id===sel?"selected":""}>${esc(v.name)}</option>`).join("");}
+/* текст письма: убираем служебные хвосты Outlook (<mime-attachment.png>, <tel:…>, <mailto:…>) и показываем подпись карточкой */
+function cleanMailText(t){
+  return String(t||"").replace(/\r/g,"").replace(/<mime-attachment[^>]*>/gi,"").replace(/<(?:tel|mailto|sms):[^>\n]*>/gi,"").replace(/<https?:\/\/[^>\s]*>/gi,"")
+    .replace(/^\s*\[(?:cid|image):[^\]]*\]\s*$/gmi,"").replace(/[ \t]+$/gm,"").replace(/\n{3,}/g,"\n\n").trim();
+}
+const SIG_RE=/(^|\n)(?:--\n)?(Jaan Malgin)\n(?:FOUNDER \/ SALES|Founder \/ Sales[^\n]*)\n[\s\S]*?Premium cocktail ice[^\n]*(?:\n+Cocktail Ice[^\n]*)?/i;
+const SIG_CARD=`<div class="sigc"><div class="sigc-l"><div class="sigc-n">Jaan Malgin</div><div class="sigc-r">FOUNDER / SALES</div><div class="sigc-c">+372 5837 5766<br>jaan@icecraft.ee<br>icecraft.ee</div></div><div class="sigc-b"><div class="sigc-logo">ICECRAFT</div><div class="sigc-r">THE ART OF ICE</div><div class="sigc-t">Premium cocktail ice</div><div class="sigc-s">Cocktail Ice • Custom Ice Blocks • Ice Sculptures</div></div></div>`;
+function mailBodyHTML(t){
+  const c=cleanMailText(t),m=c.match(SIG_RE);
+  if(!m) return esc(c);
+  const i=m.index+m[1].length;
+  return esc(c.slice(0,i).trimEnd())+SIG_CARD+(c.slice(i+m[0].length-m[1].length).trim()?"\n"+esc(c.slice(i+m[0].length-m[1].length).trim()):"");
+}
+// картинки подписи (значки телефона/почты/сайта) — не вложения
+function realAtt(m){return (m.attachments||[]).filter(a=>!(/^image\//i.test(a.type||"")&&(a.size||0)<20000)&&!/^(img-[0-9a-f-]{20,}|image\d{3})\.(png|jpe?g|gif)$/i.test(a.name||""));}
 function mailItemHTML(m,showVenue){
   const open=S.mailOpen[m.id],v=m.venueId?vById(m.venueId):null,inc=m.direction==="in",unread=inc&&!m.read&&(m.date||"")>=MAIL_START;
   const body=S.mailFull[m.id]?(m.text||""):(m.main||m.text||"");
   return `<div class="mi ${inc?"in":"out"} ${unread?"unread":""}" id="mail-${esc(m.id)}">
-   <button class="mi-h" data-mailopen="${m.id}" aria-expanded="${!!open}"><span class="mi-dir" title="${inc?"Входящее":"Исходящее"}">${inc?"←":"→"}</span><span class="mi-who">${inc?"":"Кому: "}${esc(mailWho(m))}</span><span class="mi-d">${fmtDT(m.date)}</span><span class="mi-s">${esc(m.subject||"(без темы)")}${(m.attachments||[]).length?" 📎":""}</span>${open?"":`<span class="mi-sn">${esc(m.snippet||"")}</span>`}</button>
+   <button class="mi-h" data-mailopen="${m.id}" aria-expanded="${!!open}"><span class="mi-dir" title="${inc?"Входящее":"Исходящее"}">${inc?"←":"→"}</span><span class="mi-who">${inc?"":"Кому: "}${esc(mailWho(m))}</span><span class="mi-d">${fmtDT(m.date)}</span><span class="mi-s">${esc(m.subject||"(без темы)")}${realAtt(m).length?" 📎":""}</span>${open?"":`<span class="mi-sn">${esc(cleanMailText(m.snippet||""))}</span>`}</button>
    ${showVenue?`<div class="mi-v">${v?`<a data-open="${v.id}">${esc(v.name)}</a>`:`<span class="muted">не привязано к заведению</span>`}${(!v||S.mailOpen[m.id])&&!S.readonly?`<select data-maillink="${m.id}" aria-label="Привязать к заведению">${venueOptions(m.venueId)}</select>`:""}</div>`:""}
-   ${open?`<div class="mi-b">${esc(body)}</div>${(m.attachments||[]).length?`<p class="small muted" style="padding-left:26px">Вложения: ${esc(m.attachments.map(a=>a.name).join(", "))} — открыть в Outlook</p>`:""}
+   ${open?`<div class="mi-b">${mailBodyHTML(body)}</div>${realAtt(m).length?`<p class="small muted" style="padding-left:26px">Вложения: ${esc(realAtt(m).map(a=>a.name).join(", "))} — открыть в Outlook</p>`:""}
    <div class="row"><button class="btn sm primary" data-mailreply="${m.id}">Ответить</button>${m.main&&m.text&&m.main.length<m.text.length-20?`<button class="btn sm ghost" data-mailfull="${m.id}">${S.mailFull[m.id]?"Только последнее":"Вся переписка"}</button>`:""}${inc&&v&&!m.logged&&(m.date||"")>=MAIL_START?`<button class="btn sm" data-maillog="${m.id}" title="Записать в историю заведения как ответ клиента">В историю</button>`:""}${unread?`<button class="btn sm ghost" data-mailread="${m.id}">Прочитано</button>`:""}</div>`:""}
   </div>`;
 }
