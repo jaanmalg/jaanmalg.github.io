@@ -206,6 +206,26 @@ aside.drawer{position:fixed;top:0;right:0;bottom:0;width:min(540px,100%);backgro
 .ti:first-child{border-top:0}
 .ti::before{content:"";grid-row:1/span 3;width:8px;height:8px;border-radius:50%;background:var(--accent);margin:5px 0 0 4px}
 .ti.order::before{background:var(--ok)}
+/* почта */
+.mails{display:flex;flex-direction:column}
+.mi{border-top:1px solid var(--line);padding:2px 0}
+.mi:first-child{border-top:0}
+.mi-h{all:unset;cursor:pointer;display:grid;grid-template-columns:18px 1fr auto;gap:2px 8px;padding:8px 0;width:100%;box-sizing:border-box;font-size:13px}
+.mi-h:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.mi-dir{grid-row:1/span 3;color:var(--ink-3);font-weight:600}
+.mi.in .mi-dir{color:var(--accent-ink)}
+.mi-who{color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mi-d{color:var(--ink-3);font-size:12px;white-space:nowrap}
+.mi-s{grid-column:2/span 2;color:var(--ink)}
+.mi.unread .mi-s,.mi.unread .mi-who{font-weight:600;color:var(--ink)}
+.mi-sn{grid-column:2/span 2;color:var(--ink-3);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mi-v{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12.5px;padding:0 0 8px 26px}
+.mi-v a{cursor:pointer;font-weight:600;color:var(--ink)}
+.mi-v select{width:auto;max-width:260px;height:28px;font-size:12.5px}
+.mi-b{white-space:pre-wrap;font-size:13px;line-height:1.5;background:var(--surface-2);border-radius:8px;padding:10px 12px;margin:0 0 8px 26px;max-height:420px;overflow:auto}
+.mi .row{padding:0 0 10px 26px}
+.compose textarea{min-height:220px}
+.mailbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .ti>*{grid-column:2}
 .ti .d{font-size:12px;color:var(--ink-3)}
 .ti .t{white-space:pre-wrap;overflow-wrap:anywhere}
@@ -386,7 +406,7 @@ const MON=["января","февраля","марта","апреля","мая",
 
 /* ---------- state ---------- */
 const S={db:null,nodb:false,readonly:false,loaded:{v:false,a:false,o:false},
-  venues:[],acts:[],orders:[],places:[],routes:{},drafts:[],agentlog:[],proposals:[],kb:{},gtasks:[],settings:{...DEF},
+  venues:[],acts:[],orders:[],places:[],routes:{},drafts:[],emails:[],mailSt:{},compose:null,mailOpen:{},mailFull:{},mailSeen:{},mailF:"in",sending:false,mailSyncing:false,agentlog:[],proposals:[],kb:{},gtasks:[],settings:{...DEF},
   map:{lon:null,lat:null,z:null,f:{cust:true,work:true,sample:true,fresh:true,osm:true,arch:false},sel:null,pick:null},
   dDate:null,addStopQ:"",no:null,
   st:{per:"all",own:"all"},stCharts:null,
@@ -529,10 +549,10 @@ const stHTML=v=>{const [c,l]=stDot(v);return `<span class="st"><span class="dot 
 const priHTML=v=>v.priority?`<span class="pri p-${v.priority==="A+"?"Ap":v.priority}">${esc(v.priority)}</span>`:"";
 
 /* ---------- render: shell ---------- */
-const TABS=[["today","Сегодня","today"],["map","Карта","map"],["venues","Заведения","users"],["board","Воронка","funnel"],["stats","Статистика","chart"],["deliveries","Доставки","truck"],["marketing","Маркетинг","note"],["agents","Агенты","spark"],["sheet","Шпаргалка","note"],["settings","Правила","gear"]];
+const TABS=[["today","Сегодня","today"],["mail","Почта","note"],["map","Карта","map"],["venues","Заведения","users"],["board","Воронка","funnel"],["stats","Статистика","chart"],["deliveries","Доставки","truck"],["marketing","Маркетинг","note"],["agents","Агенты","spark"],["sheet","Шпаргалка","note"],["settings","Правила","gear"]];
 function renderTabs(H){
   const n=H?hintCount(H)+tasksFor().filter(t=>t.v.nextActionAt<=today()).length:0;
-  $("#tabs").innerHTML=TABS.map(([k,l,i])=>`<button data-tab="${k}" ${S.tab===k?'aria-current="page"':""}>${ic(i,20)}<span>${l}</span>${k==="today"&&n?`<span class="badge">${n}</span>`:""}</button>`).join("");
+  $("#tabs").innerHTML=TABS.map(([k,l,i])=>`<button data-tab="${k}" ${S.tab===k?'aria-current="page"':""}>${ic(i,20)}<span>${l}</span>${k==="today"&&n?`<span class="badge">${n}</span>`:""}${k==="mail"&&mailUnread().length?`<span class="badge">${mailUnread().length}</span>`:""}</button>`).join("");
 }
 function renderSync(){
   const el=$("#topdate");if(!el) return;
@@ -550,6 +570,7 @@ function render(){
   if(S.tab==="sheet"){m.innerHTML=viewSheet();return;}
   if(!S.loaded.v){m.innerHTML=`<div class="empty"><p>Загружаю базу заведений…</p></div>`;return;}
   if(S.tab==="today") m.innerHTML=viewToday(H);
+  else if(S.tab==="mail") m.innerHTML=viewMail();
   else if(S.tab==="venues") m.innerHTML=viewVenues();
   else if(S.tab==="board") m.innerHTML=viewBoard();
   else if(S.tab==="settings") m.innerHTML=viewSettings();
@@ -593,6 +614,7 @@ function qRow(q){
   let acts="";
   if(dr){acts+=`<button class="btn sm ${open?"":"primary"}" data-tpl="${key}">${open?"Свернуть":"Письмо готово"}</button>`;}
   else if(q.mail){acts+=`<button class="btn sm" data-tpl="${key}">${open?"Скрыть шаблон":"Шаблон"}</button>`;}
+  if(dr&&(dr.to||v.email)) acts+=`<button class="btn sm" data-drmail="${dr.id}">Отправить из CRM</button>`;
   if(dr) acts+=`<button class="btn sm" data-drsent="${dr.id}">Отправил</button>`;
   else if(q.mail) acts+=`<button class="btn sm" data-sent="${v.id}" data-k="${hint&&!q.items.some(i=>i.kind==="task")?hint.k:"task"}">Написал</button>`;
   else if(q.main.kind==="task") acts+=`<button class="btn sm" data-done-due="${v.id}">Сделал</button>`;
@@ -616,6 +638,8 @@ function viewToday(H){
   const posts=S.drafts.filter(x=>x.status==="new"&&x.kind==="social").length;
   h+=`<div class="qchips"><span class="qchip"><span class="qdot qd-late"></span>Срочно <b>${late.length}</b></span><span class="qchip"><span class="qdot qd-today"></span>Сегодня <b>${tod.length}</b></span><span class="qchip"><span class="dot lead"></span>Ждут ответа <b>${waiting}</b></span><span class="qchip"><span class="dot sample"></span>Образцы в тесте <b>${samples}</b></span><button class="qchip" data-tab="deliveries">${ic("truck",14)}${dow===4?"Сегодня":"Четверг "+fmt(thu)}: <b>${dOrders.length}</b> ${dOrders.length===1?"доставка":dOrders.length>=2&&dOrders.length<=4?"доставки":"доставок"}</button>${posts?`<button class="qchip" data-tab="marketing">${ic("spark",14)}Посты <b>${posts}</b></button>`:""}</div>`;
   const grp=(title,list,empty)=>`<section class="panel qgroup"><div class="qhead"><h2>${title}</h2><span class="small muted">${list.length}</span></div>${list.length?list.map(qRow).join(""):`<p class="small muted qempty">${empty}</p>`}</section>`;
+  const unr=S.emails.filter(m=>S.mailSeen[m.id]||mailUnread().includes(m));
+  if(unr.length) h+=`<section class="panel"><div class="qhead"><h2>Новые письма</h2><span class="small muted">${unr.length}</span></div><div class="mails">${unr.slice(0,8).map(m=>mailItemHTML(m,true)).join("")}</div>${unr.length>8?`<button class="btn sm" data-tab="mail">Все письма</button>`:""}</section>`;
   h+=grp("Срочно",late,"Просроченного нет.");
   h+=grp("Сегодня",tod,"На сегодня всё сделано.");
   if(dow>=1&&dow<=3&&H.thu.length) h+=thuCard(H.thu,thu);
@@ -684,7 +708,7 @@ function orderLine(o){const parts=SKUS.filter(s=>o.items&&o.items[s[0]]).map(s=>
 /* ---------- agents: drafts, lessons, proposals, run log ---------- */
 const DK_L={sample:"Фидбек по образцу",follow:"Follow-up",risk:"Давно не заказывали",thu:"Напоминание о четверге",cold:"Первое письмо",reply:"Ответ клиенту",order:"Заказ к четвергу",social:"Пост для соцсетей",other:"Письмо"};
 function draftsSection(list){
-  return `<section><div class="sec-h"><h2>Черновики от агентов · ${list.length}</h2><span class="small muted">проверьте, поправьте и отправьте из Gmail сами</span></div><div class="hints">${list.map(draftCard).join("")}</div></section>`;
+  return `<section><div class="sec-h"><h2>Черновики от агентов · ${list.length}</h2><span class="small muted">проверьте, поправьте и отправьте из CRM («Отправить из CRM») или из почты</span></div><div class="hints">${list.map(draftCard).join("")}</div></section>`;
 }
 function draftFor(id){return S.drafts.find(d=>d.venueId===id&&d.status==="new"&&d.kind!=="social");}
 function isMailTask(v){return /письм|follow|напомн|написать|ответ|спрос|вопрос|e-?mail|mail/i.test(v.nextAction||"");}
@@ -702,7 +726,7 @@ function draftCard(dr){
     <div class="t"><a data-open="${v.id}">${esc(v.name)}</a>${dr.subject?` — ${esc(dr.subject)}`:""}</div>
     ${dr.reason?`<p class="small muted">${esc(dr.reason)}</p>`:""}
     ${open?`<div class="tpl"><div class="tpl-bar"><button class="btn sm" data-copy="${key}">Копировать текст</button>${dr.subject?`<button class="btn sm ghost" data-copysub="${dr.id}">Копировать тему</button>`:""}${(dr.to||v.email)?`<span class="small muted">Кому: ${esc(dr.to||v.email)}${dr.cc?` · копия: ${esc(dr.cc)}`:""}</span>`:""}</div><textarea id="tpl-${esc(key)}" aria-label="Текст черновика">${esc(dr.body||"")}</textarea>${(dr.skills||[]).length?`<p class="small muted">Навыки: ${esc(dr.skills.join(", "))}</p>`:""}</div>`:""}
-    <div class="acts"><button class="btn sm ${open?"":"primary"}" data-tpl="${key}">${open?"Свернуть":"Открыть текст"}</button><button class="btn sm" data-drsent="${dr.id}">Отправил</button><button class="btn sm ghost" data-drno="${dr.id}">Не подходит</button></div></div>`;
+    <div class="acts"><button class="btn sm ${open?"":"primary"}" data-tpl="${key}">${open?"Свернуть":"Открыть текст"}</button>${(dr.to||v.email)?`<button class="btn sm" data-drmail="${dr.id}">Отправить из CRM</button>`:""}<button class="btn sm" data-drsent="${dr.id}">Отправил</button><button class="btn sm ghost" data-drno="${dr.id}">Не подходит</button></div></div>`;
 }
 function mdLite(t){return esc(t||"").replace(/^### (.*)$/gm,"<h3>$1</h3>").replace(/^## (.*)$/gm,"<h2>$1</h2>").replace(/^# (.*)$/gm,"<h2>$1</h2>").replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/^- (.*)$/gm,"<li>$1</li>").replace(/(<li>.*<\/li>\n?)+/g,m=>"<ul>"+m+"</ul>").replace(/\n{2,}/g,"<br><br>");}
 function viewAgents(){
@@ -1018,6 +1042,7 @@ function renderDrawer(){
      <button class="btn ${S.panel==="order"&&!S.editOrder?"primary":""}" data-panel="order">Добавить заказ</button>
      <button class="btn ${S.panel==="tpl"?"primary":""}" data-panel="tpl">Шаблон письма</button>
    </div>${panelHTML(v,thu,lang,tk)}</div>
+   <div class="sec"><div class="sec-h" style="margin-bottom:0"><h2>Переписка</h2><button class="btn sm" data-mailnew="${v.id}">Написать письмо</button></div>${S.compose&&S.compose.ctx==="drawer"&&S.compose.venueId===v.id?composeHTML():""}<div id="mails">${venueMailsHTML(v)}</div></div>
    <div class="sec"><h2>История</h2><div id="tl">${timelineHTML(v)}</div></div>
    <div class="sec"><h2>Данные</h2><div class="panel geo"><p class="small row">${hasXY(v)?`На карте: <span class="mono">${v.lat.toFixed(5)}, ${v.lon.toFixed(5)}</span>${v.geo==="approx"?' <span class="chip">примерно</span>':""}`:"Места на карте нет"}</p>
     <div class="row"><a class="btn" target="_blank" rel="noopener" href="${gmSearch(v)}">${hasXY(v)?"Открыть в Google Картах":"Найти в Google Картах"}</a><button class="btn ghost" data-pickv="${v.id}">${hasXY(v)?"Передвинуть на карте":"Указать на карте"}</button></div>
@@ -1461,6 +1486,93 @@ function afterRender(){
     if(!mlMount(el,"route",stops,pts)) mountMap(el,{route:stops,fitPts:pts,view:{lon:null,lat:null,z:null}});}}
 }
 
+/* ---------- почта ---------- */
+const MAIL_START="2026-12-07T00:00:00Z"; // письма до подключения почты к CRM считаются прочитанными
+function mailUnread(){return S.emails.filter(m=>m.direction==="in"&&!m.read&&(m.date||"")>=MAIL_START);}
+function fmtDT(iso){const d=new Date(iso);if(isNaN(d)) return "";return `${d.getDate()} ${MON[d.getMonth()]}${d.getFullYear()!==new Date().getFullYear()?" "+d.getFullYear():""}, ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`;}
+function mailWho(m){const x=m.direction==="out"?(m.to||[])[0]:m.from;if(!x) return "";const n=(m.direction==="out"?(m.to||[]).length:1);return (x.name||x.address)+(n>1?" +"+(n-1):"");}
+function venueOptions(sel){return `<option value="">— не привязано —</option>`+S.venues.slice().sort((a,b)=>(a.name||"").localeCompare(b.name||"")).map(v=>`<option value="${v.id}" ${v.id===sel?"selected":""}>${esc(v.name)}</option>`).join("");}
+function mailItemHTML(m,showVenue){
+  const open=S.mailOpen[m.id],v=m.venueId?vById(m.venueId):null,inc=m.direction==="in",unread=inc&&!m.read&&(m.date||"")>=MAIL_START;
+  const body=S.mailFull[m.id]?(m.text||""):(m.main||m.text||"");
+  return `<div class="mi ${inc?"in":"out"} ${unread?"unread":""}" id="mail-${esc(m.id)}">
+   <button class="mi-h" data-mailopen="${m.id}" aria-expanded="${!!open}"><span class="mi-dir" title="${inc?"Входящее":"Исходящее"}">${inc?"←":"→"}</span><span class="mi-who">${inc?"":"Кому: "}${esc(mailWho(m))}</span><span class="mi-d">${fmtDT(m.date)}</span><span class="mi-s">${esc(m.subject||"(без темы)")}${(m.attachments||[]).length?" 📎":""}</span>${open?"":`<span class="mi-sn">${esc(m.snippet||"")}</span>`}</button>
+   ${showVenue?`<div class="mi-v">${v?`<a data-open="${v.id}">${esc(v.name)}</a>`:`<span class="muted">не привязано к заведению</span>`}${(!v||S.mailOpen[m.id])&&!S.readonly?`<select data-maillink="${m.id}" aria-label="Привязать к заведению">${venueOptions(m.venueId)}</select>`:""}</div>`:""}
+   ${open?`<div class="mi-b">${esc(body)}</div>${(m.attachments||[]).length?`<p class="small muted" style="padding-left:26px">Вложения: ${esc(m.attachments.map(a=>a.name).join(", "))} — открыть в Outlook</p>`:""}
+   <div class="row"><button class="btn sm primary" data-mailreply="${m.id}">Ответить</button>${m.main&&m.text&&m.main.length<m.text.length-20?`<button class="btn sm ghost" data-mailfull="${m.id}">${S.mailFull[m.id]?"Только последнее":"Вся переписка"}</button>`:""}${inc&&v&&!m.logged&&(m.date||"")>=MAIL_START?`<button class="btn sm" data-maillog="${m.id}" title="Записать в историю заведения как ответ клиента">В историю</button>`:""}${unread?`<button class="btn sm ghost" data-mailread="${m.id}">Прочитано</button>`:""}</div>`:""}
+  </div>`;
+}
+function venueMailsHTML(v){
+  const l=S.emails.filter(m=>m.venueId===v.id);
+  if(!l.length) return `<p class="small muted">Писем с этим заведением пока нет${v.email?"":" — в данных не указан email"}.</p>`;
+  return `<div class="mails">${l.slice(0,S.mailOpen["all:"+v.id]?999:12).map(m=>mailItemHTML(m,false)).join("")}</div>${l.length>12&&!S.mailOpen["all:"+v.id]?`<button class="btn sm ghost" data-mailopen="all:${v.id}">Показать все (${l.length})</button>`:""}`;
+}
+function mailBarHTML(){
+  const st=S.mailSt||{};
+  const last=st.lastOkAt?`проверено ${fmtDT(st.lastOkAt)}`:"ещё не проверялась";
+  return `<div class="mailbar" id="mailbar"><span class="small ${st.lastError?"":"muted"}">${st.lastError?`<b>Ошибка почты:</b> ${esc(st.lastError)}`:`Почта jaan@icecraft.ee · ${last}${st.more?" · загружаю старые письма…":""} · автоматически каждые 5 минут`}</span><button class="btn sm" data-act="mailSync" ${S.mailSyncing?"disabled":""}>${S.mailSyncing?"Проверяю…":"Проверить почту"}</button></div>`;
+}
+function viewMail(){
+  const f=S.mailF,all=S.emails;
+  const list=f==="in"?all.filter(m=>m.direction==="in"):f==="out"?all.filter(m=>m.direction==="out"):f==="free"?all.filter(m=>!m.venueId):all;
+  const nUnl=all.filter(m=>!m.venueId).length;
+  let h=`<div class="head"><div><h1>Почта</h1><p>Письма jaan@icecraft.ee. Привязываются к заведению по адресу; если не нашлось — выберите заведение вручную.</p></div><button class="btn primary" data-act="mailNewFree">Новое письмо</button></div>`;
+  h+=mailBarHTML();
+  if(S.compose&&S.compose.ctx==="tab") h+=composeHTML();
+  h+=`<div class="seg" role="group" aria-label="Фильтр" style="margin:12px 0">${[["in","Входящие"],["out","Отправленные"],["free","Не привязаны"+(nUnl?" · "+nUnl:"")],["all","Все"]].map(([k,l])=>`<button data-mailf="${k}" aria-pressed="${f===k}">${l}</button>`).join("")}</div>`;
+  h+=list.length?`<section class="panel"><div class="mails">${list.slice(0,S.mailOpen["tab:more"]?2000:80).map(m=>mailItemHTML(m,true)).join("")}</div>${list.length>80&&!S.mailOpen["tab:more"]?`<button class="btn sm ghost" data-mailopen="tab:more">Показать все (${list.length})</button>`:""}</section>`:`<div class="empty"><p class="muted">${all.length?"Здесь пусто.":"Писем пока нет. Первая загрузка идёт порциями — обновится сама."}</p></div>`;
+  return h;
+}
+function refreshMails(){
+  if(S.open&&S.openMode==="view"){const v=vById(S.open),el=$("#mails");if(v&&el) el.innerHTML=venueMailsHTML(v);}
+  if(S.tab==="mail"&&!(document.activeElement&&document.activeElement.closest&&document.activeElement.closest("#compose,select[data-maillink]"))) render();
+  else if(S.tab==="today"&&!(document.activeElement&&document.activeElement.closest&&document.activeElement.closest("textarea,input,select"))) render();
+  else renderTabs(S.loaded.v?computeHints():null);
+}
+function startCompose(c){S.compose={sig:true,confirm:false,...c};
+  if(c.ctx==="tab"){S.tab="mail";render();}else renderDrawer();
+  setTimeout(()=>{const el=$("#compose");if(el){el.scrollIntoView({behavior:"smooth",block:"start"});const f=c.to?$("#c-text"):$("#c-to");if(f){f.focus();if(f.id==="c-text"){try{f.setSelectionRange(0,0);}catch(_){}}}}},40);}
+function readCompose(){const c=S.compose;if(!c) return;const g=id=>{const el=$("#"+id);return el?el.value:null;};
+  const to=g("c-to");if(to!==null){c.to=to;c.cc=g("c-cc")||"";c.subject=g("c-sub")||"";c.text=g("c-text")||"";const sg=$("#c-sig");c.sig=sg?sg.checked:true;}}
+function rerenderCompose(){if(S.compose&&S.compose.ctx==="tab"||S.tab==="mail"&&!S.open) render();else if(S.open) renderDrawer();else render();
+  setTimeout(()=>{const el=$("#compose");if(el) el.scrollIntoView({block:"nearest"});},30);}
+function composeHTML(){const c=S.compose;if(!c) return "";
+  const v=c.venueId?vById(c.venueId):null;
+  if(c.confirm) return `<div class="panel compose" id="compose"><h3 style="margin:0">Отправить письмо?</h3><p class="small">Кому: <b>${esc(c.to)}</b>${c.cc?` · копия: ${esc(c.cc)}`:""}<br>Тема: <b>${esc(c.subject)}</b>${v?`<br>Заведение: ${esc(v.name)}`:""}</p><p class="small muted">Письмо уйдёт с jaan@icecraft.ee${c.sig!==false?" с подписью IceCraft":" без подписи"}. Отменить отправку будет нельзя.</p><div class="row"><button class="btn primary" data-act="mailSend" ${S.sending?"disabled":""}>${S.sending?"Отправляю…":"Да, отправить"}</button><button class="btn ghost" data-act="mailBack" ${S.sending?"disabled":""}>Назад к тексту</button></div></div>`;
+  return `<div class="panel compose" id="compose"><h3 style="margin:0">${c.inReplyTo?"Ответ":c.draftId?"Письмо из черновика агента":"Новое письмо"}${v&&c.ctx==="tab"?" · "+esc(v.name):""}</h3>
+  <div class="grid2"><label class="f full">Кому<input type="text" id="c-to" value="${esc(c.to||"")}" placeholder="адрес@заведения.ee; можно несколько через запятую"></label><label class="f full">Копия<input type="text" id="c-cc" value="${esc(c.cc||"")}"></label><label class="f full">Тема<input type="text" id="c-sub" value="${esc(c.subject||"")}"></label><label class="f full">Текст<textarea id="c-text" rows="14">${esc(c.text||"")}</textarea></label></div>
+  <label class="small row" style="gap:6px;align-items:center"><input type="checkbox" id="c-sig" ${c.sig!==false?"checked":""} style="width:auto"> Добавить подпись IceCraft (Jaan Malgin, телефон, сайт)</label>
+  <p class="small muted">Уходит с jaan@icecraft.ee, копия появится в «Отправленных» Outlook. Если в тексте уже есть подпись — снимите галочку.</p>
+  <div class="row"><button class="btn primary" data-act="mailSend">Отправить…</button><button class="btn ghost" data-act="mailCancel">Отмена</button></div></div>`;}
+async function callMail(body){
+  const {data,error}=await window.CRM.sb.functions.invoke("mail",{body});
+  if(error){let msg=error.message||"ошибка";try{const j=await error.context.json();if(j&&j.error) msg=j.error;}catch(_){}throw new Error(msg);}
+  if(data&&data.error) throw new Error(data.error);
+  return data||{};
+}
+async function mailSend(){
+  const c=S.compose;if(!c||S.sending) return;
+  S.sending=true;rerenderCompose();
+  try{
+    let body=c.text,quote="";const qi=c.quoteMarker?c.text.indexOf(c.quoteMarker):-1;if(qi>=0){body=c.text.slice(0,qi).trimEnd();quote=c.text.slice(qi);}
+    if(!body.trim()){throw new Error("напишите ответ над цитатой");}
+    const r=await callMail({action:"send",to:c.to,cc:c.cc,subject:c.subject,text:body,quote,venueId:c.venueId||"",inReplyTo:c.inReplyTo||"",references:c.references||"",draftId:c.draftId||"",signature:c.sig!==false});
+    const v=c.venueId?vById(c.venueId):null;
+    if(c.draftId){const dr=S.drafts.find(x=>x.id===c.draftId);
+      if(dr){await S.db.collection("drafts").doc(dr.id).update({status:"sent",sentAt:new Date().toISOString(),finalBody:c.text,edited:c.text.trim()!==(dr.body||"").trim(),via:"crm-mail",emailId:r.id||""});
+        if(v){await logAct(v,"email",(DK_L[dr.kind]||"Письмо")+(c.subject?": "+c.subject:"")+" (из CRM"+(c.text.trim()!==(dr.body||"").trim()?", черновик с правками":", черновик агента")+")");if(v.nextAction&&isMailTask(v)&&v.nextActionAt&&v.nextActionAt<=today()) await upd(v.id,{nextAction:"",nextActionAt:""});}}}
+    else if(v){await logAct(v,"email",(c.inReplyTo?"Ответ":"Письмо")+": "+c.subject+" (из CRM)");}
+    S.compose=null;S.sending=false;rerenderCompose();
+    toast(r.appended===false?"Отправлено. Копию в «Отправленные» положить не удалось":"Письмо отправлено");
+  }catch(err){S.sending=false;if(S.compose) S.compose.confirm=false;rerenderCompose();toast("Не отправлено: "+err.message);}
+}
+async function mailSync(){
+  if(S.mailSyncing) return;S.mailSyncing=true;{const b=$("#mailbar");if(b) b.outerHTML=mailBarHTML();}
+  try{const r=await callMail({action:"sync"});toast(r.error?"Ошибка почты: "+r.error:r.skipped?"Проверка уже идёт":r.added?`Новых писем: ${r.added}`:"Новых писем нет");}
+  catch(err){toast("Не удалось проверить почту: "+err.message);}
+  S.mailSyncing=false;{const b=$("#mailbar");if(b) b.outerHTML=mailBarHTML();}
+}
+
 /* ---------- events ---------- */
 document.addEventListener("click",async e=>{
   const t=e.target.closest("button,a,input[data-done-due],input[data-gt-done],[data-open],[data-act]");
@@ -1517,7 +1629,32 @@ document.addEventListener("click",async e=>{
       if(!s.x.done&&s.v){if(s.kind==="sample") await logAct(s.v,"sample","Образец доставлен (маршрут "+fmt(date)+")",date);else await logAct(s.v,"meeting","Визит по маршруту "+fmt(date),date);}}
     return;}
   if(d.rmstop!=null){const date=S.dDate,r=routeFor(date),ex=(r.extra||[]).filter((x,i)=>i!==+d.rmstop);await saveRoute(date,{extra:ex});return;}
+  if(d.mailopen){const m=S.emails.find(x=>x.id===d.mailopen);S.mailOpen[d.mailopen]=!S.mailOpen[d.mailopen];if(m&&S.mailOpen[d.mailopen]&&m.direction==="in"&&!m.read&&S.db&&!S.readonly){if((m.date||"")>=MAIL_START) S.mailSeen[m.id]=true;try{await S.db.collection("emails").doc(m.id).update({read:true});}catch(_){}}refreshMails();return;}
+  if(d.mailfull){S.mailFull[d.mailfull]=!S.mailFull[d.mailfull];refreshMails();return;}
+  if(d.mailread){if(!guard()) return;try{await S.db.collection("emails").doc(d.mailread).update({read:true});}catch(err){fail(err);}return;}
+  if(d.mailf){S.mailF=d.mailf;render();return;}
+  if(d.maillog){const m=S.emails.find(x=>x.id===d.maillog),v=m&&vById(m.venueId);if(!m||!v||!guard()) return;
+    try{await logAct(v,"reply",(m.subject||"Ответ")+": "+(m.snippet||""),(m.date||"").slice(0,10)||today());await S.db.collection("emails").doc(m.id).update({logged:true,read:true});toast("Записано в историю: ответ клиента");}catch(err){fail(err);}return;}
+  if(d.mailnew){const v=vById(d.mailnew);if(!v) return;startCompose({ctx:"drawer",venueId:v.id,to:v.email||"",cc:"",subject:"",text:""});return;}
+  if(d.mailreply){const m=S.emails.find(x=>x.id===d.mailreply);if(!m) return;const inc=m.direction==="in";
+    const to=inc?((m.from||{}).address||""):(m.to||[]).map(x=>x.address).join(", ");
+    const subj=/^(re|vs|sv|aw|ответ)\s*:/i.test(m.subject||"")?m.subject:"Re: "+(m.subject||"");
+    const dd=new Date(m.date),p2=n=>String(n).padStart(2,"0"),marker=`${p2(dd.getDate())}.${p2(dd.getMonth()+1)}.${dd.getFullYear()} ${p2(dd.getHours())}:${p2(dd.getMinutes())}, ${inc?((m.from||{}).name||(m.from||{}).address||""):"Jaan Malgin"} kirjutas:`;
+    const quote=`\n\n\n${marker}\n`+String(m.main||m.text||"").split("\n").map(l=>"> "+l).join("\n");
+    const v=m.venueId?vById(m.venueId):null;
+    startCompose({ctx:v&&S.open===v.id?"drawer":"tab",venueId:m.venueId||"",to,cc:"",subject:subj,text:quote,quoteMarker:marker,inReplyTo:m.messageId||"",references:((m.references||"")+" "+(m.messageId||"")).trim()});return;}
+  if(d.drmail){const dr=S.drafts.find(x=>x.id===d.drmail);if(!dr) return;const v=vById(dr.venueId);const ta=document.getElementById("tpl-dr:"+dr.id)||document.getElementById("tpl-q:"+dr.venueId);
+    if(!v){toast("Заведение черновика не найдено");return;}
+    S.tab=S.tab||"today";openVenue(v.id);startCompose({ctx:"drawer",venueId:v.id,to:dr.to||v.email||"",cc:dr.cc||"",subject:dr.subject||"",text:ta?ta.value:(dr.body||""),draftId:dr.id,draftBody:dr.body||""});return;}
   switch(d.act){
+    case "mailSend":{readCompose();const c=S.compose;if(!c) break;if(!guard()) break;
+      if(!c.to.trim()){toast("Укажите, кому");break;}if(!c.subject.trim()){toast("Укажите тему");break;}if(!c.text.trim()){toast("Пустой текст");break;}
+      if(!c.confirm){c.confirm=true;rerenderCompose();break;}
+      await mailSend();break;}
+    case "mailBack":{if(S.compose){readCompose();S.compose.confirm=false;rerenderCompose();}break;}
+    case "mailCancel":{S.compose=null;rerenderCompose();break;}
+    case "mailSync":{await mailSync();break;}
+    case "mailNewFree":{startCompose({ctx:"tab",venueId:"",to:"",cc:"",subject:"",text:""});break;}
     case "theme":{const nd=!isDark();document.documentElement.dataset.theme=nd?"dark":"light";try{localStorage.setItem("icc_theme",nd?"dark":"light");}catch(_){}
       if(ML.map&&ML.ready){ML.ready=false;ML.map.setStyle(mlStyle());ML.map.once("style.load",()=>{ML.ready=true;mlAddLayers();mlUpdate();});}render();break;}
     case "cancelPick":S.map.pick=null;render();break;
@@ -1581,6 +1718,7 @@ document.addEventListener("click",async e=>{
 document.addEventListener("change",async e=>{
   const id=e.target.id;
   if(e.target.dataset&&e.target.dataset.mf){S.map.f[e.target.dataset.mf]=e.target.checked;S.map.sel=null;if(ML.popup){ML.popup.remove();ML.popup=null;}mapRefresh();return;}
+  if(e.target.dataset&&e.target.dataset.maillink){if(!guard()) return;const vid=e.target.value;try{await S.db.collection("emails").doc(e.target.dataset.maillink).update({venueId:vid,venueManual:true});toast(vid?"Письмо привязано к заведению":"Привязка снята");}catch(err){fail(err);}return;}
   if(id==="dDate"){S.dDate=e.target.value||nextThu();render();return;}
   if(id==="d-rel"){const v=vById(S.open);await upd(v.id,{relation:e.target.value});return;}
   if(id==="d-arch"){const v=vById(S.open);await upd(v.id,{archive:e.target.value});toast(e.target.value?"Перенесено в архив: "+ARCH_L[e.target.value]:"Возвращено в работу");return;}
@@ -1596,6 +1734,7 @@ document.addEventListener("input",e=>{
   if(e.target.id==="addStopQ") S.addStopQ=e.target.value;
   if(S.no&&e.target.id&&e.target.id.startsWith("no-")){const id=e.target.id.slice(3);if(e.target.dataset.nosku){S.no.items=S.no.items||{};S.no.items[id]=e.target.value;const s=SKUS.find(x=>x[0]===id),pk=$("#nopk-"+id),q=Number(e.target.value)||0;if(pk&&s) pk.textContent=q?packStr(q,s[3]):(s[3]?"пачка "+s[3]:"поштучно");}else{S.no[id]=e.target.value;if(id==="date"&&e.target.value&&e.target.value<today()){S.no.status="delivered";const st=$("#no-status");if(st) st.value="delivered";}}return;}
   if(e.target.id==="gq") renderSearch(e.target.value);
+  if(S.compose&&e.target.closest&&e.target.closest("#compose")) readCompose();
 });
 document.addEventListener("keydown",e=>{
   if(e.key==="Escape"){const box=$("#sres");if(box&&!box.hidden){box.hidden=true;return;}if(S.open) closeDrawer();}
@@ -1634,6 +1773,8 @@ render();
   db.collection("kb").onSnapshot(s=>{const k={};s.docs.forEach(d=>{k[d.id]=d.data();});S.kb=k;if(S.tab==="agents") render();},err);
   db.collection("tasks").onSnapshot(s=>{S.gtasks=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(a.due||"9").localeCompare(b.due||"9"));if(S.tab==="today"||S.tab==="stats") render();},err);
   db.collection("routes").onSnapshot(s=>{const r={};s.docs.forEach(d=>{r[d.id]=d.data();});S.routes=r;if(S.tab==="deliveries") render();},err);
+  db.collection("emails").onSnapshot(s=>{S.emails=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.date||"").localeCompare(a.date||""));refreshMails();},err);
+  db.doc("mailsync/state").onSnapshot(s=>{S.mailSt=s.exists?s.data():{};if(S.tab==="mail"){const b=$("#mailbar");if(b) b.outerHTML=mailBarHTML();}},err);
   db.doc("settings/main").onSnapshot(s=>{S.settings={...DEF,...(s.exists?s.data():{})};render();},err);
 })();
 })();

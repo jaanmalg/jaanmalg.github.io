@@ -11,7 +11,7 @@
     url: "https://sdphjmxuucpcoaqnufhu.supabase.co",
     key: "sb_publishable_-KM6YVe6QhuMgCG1__UzrQ_sc2XL3qw", // публичный ключ: без входа он ничего не открывает
   };
-  const COLLECTIONS = ["venues", "activities", "orders", "places", "drafts", "agentlog", "proposals", "kb", "tasks", "routes", "settings"];
+  const COLLECTIONS = ["venues", "activities", "orders", "places", "drafts", "agentlog", "proposals", "kb", "tasks", "routes", "settings", "emails", "mailsync"];
 
   const sb = window.supabase.createClient(CFG.url, CFG.key, {
     auth: { persistSession: true, autoRefreshToken: true, storageKey: "icecraft-crm-auth" },
