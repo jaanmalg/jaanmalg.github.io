@@ -6,10 +6,8 @@
 //                           кладёт копию в «Отправленные» и сразу пишет его в emails.
 // Секреты функции: MAIL_PASSWORD (обязательно), MAIL_USER, MAIL_HOST (по умолчанию jaan@icecraft.ee / mail.adm.tools).
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { ImapFlow } from "npm:imapflow@1.0.191";
-import nodemailer from "npm:nodemailer@6.9.16";
-import MailComposer from "npm:nodemailer@6.9.16/lib/mail-composer/index.js";
 import PostalMime from "npm:postal-mime@2.4.4";
+import { Imap, smtpSend, buildMime } from "./wire.ts";
 
 const HOST = Deno.env.get("MAIL_HOST") || "mail.adm.tools";
 const USER = (Deno.env.get("MAIL_USER") || "jaan@icecraft.ee").toLowerCase();
@@ -19,7 +17,7 @@ const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const ANON = Deno.env.get("SUPABASE_ANON_KEY")!;
 const admin = createClient(SB_URL, SERVICE, { auth: { persistSession: false } });
 
-const BATCH = 12; // писем за один проход на папку (лимит CPU у функций)
+const BATCH = 8; // писем за один проход на папку (лимит CPU у функций)
 const TEXT_MAX = 15000;
 const FREE = new Set(["gmail.com", "googlemail.com", "hotmail.com", "outlook.com", "live.com", "yahoo.com", "icloud.com", "me.com", "mail.ru", "inbox.ru", "bk.ru", "list.ru", "yandex.ru", "ya.ru", "mail.ee", "hot.ee", "online.ee", "neti.ee", "inbox.lv", "gmx.com", "gmx.de", "proton.me", "protonmail.com", "icecraft.ee"]);
 
@@ -119,47 +117,47 @@ function toDoc(p: any, folder: string, uid: number, match: Matcher) {
 
 async function imap() {
   if (!PASS) throw new Error("Нет секрета MAIL_PASSWORD в настройках функции");
-  const c = new ImapFlow({ host: HOST, port: 993, secure: true, auth: { user: USER, pass: PASS }, logger: false, emitLogs: false, disableAutoIdle: true });
-  await c.connect();
+  const conn = await Deno.connectTls({ hostname: HOST, port: 993 });
+  const c = new Imap(conn);
+  await c.greet();
+  await c.login(USER, PASS);
   return c;
 }
-async function sentPath(c: ImapFlow) {
+async function sentPath(c: Imap) {
   const list = await c.list();
-  const s = list.find((m: any) => m.specialUse === "\\Sent") || list.find((m: any) => /^(INBOX[./])?(Sent|Sent Messages|Sent Items|Отправленные)$/i.test(m.path));
+  const s = list.find((m) => /\\Sent\b/i.test(m.flags)) || list.find((m) => /^(INBOX[./])?(Sent|Sent Messages|Sent Items|Отправленные)$/i.test(m.path));
   return s ? s.path : "";
 }
 
-async function syncFolder(c: ImapFlow, path: string, kind: string, st: any, match: Matcher) {
-  const lock = await c.getMailboxLock(path, { readOnly: true });
+async function syncFolder(c: Imap, path: string, kind: string, st: any, match: Matcher) {
   let added = 0, more = false;
-  try {
-    const mb: any = c.mailbox;
-    const v = String(mb.uidValidity);
-    if (st.uidValidity !== v) { st.uidValidity = v; st.lastUid = 0; }
-    if (!mb.exists) return { added, more };
-    const uids = ((await c.search({ uid: `${st.lastUid + 1}:*` }, { uid: true })) || []).filter((u: number) => u > st.lastUid).sort((a: number, b: number) => a - b);
-    const batch = uids.slice(0, BATCH);
-    more = uids.length > batch.length;
-    if (!batch.length) return { added, more };
-    const docs: { id: string; data: any }[] = [];
-    for await (const m of c.fetch(batch.join(","), { uid: true, source: true, envelope: true }, { uid: true })) {
-      try {
-        const p = await PostalMime.parse(m.source);
-        if (!p.messageId) p.messageId = `<${kind}-${v}-${m.uid}@local>`;
-        docs.push({ id: await emailId(p.messageId), data: toDoc(p, kind, m.uid, match) });
-      } catch (e) { console.error("parse", path, m.uid, e); }
-      st.lastUid = Math.max(st.lastUid, m.uid);
-    }
-    const old = await existing(docs.map((d) => d.id));
-    for (const d of docs) {
-      const o = old.get(d.id);
-      if (o) { // уже есть (например, отправлено из CRM) — не теряем ручную привязку и пометки
-        d.data = { ...d.data, ...(o.venueManual ? { venueId: o.venueId, venueManual: true } : {}), ...(o.draftId ? { draftId: o.draftId } : {}), ...(o.sentFromCrm ? { sentFromCrm: true } : {}), ...(o.read ? { read: o.read } : {}) };
-      } else added++;
-    }
-    await putDocs("emails", docs);
-    return { added, more };
-  } finally { lock.release(); }
+  const mb = await c.examine(path);
+  const v = mb.uidValidity;
+  if (st.uidValidity !== v) { st.uidValidity = v; st.lastUid = 0; }
+  if (!mb.exists) return { added, more };
+  const uids = (await c.uidsFrom(st.lastUid + 1)).filter((u) => u > st.lastUid);
+  const batch = uids.slice(0, BATCH);
+  more = uids.length > batch.length;
+  if (!batch.length) return { added, more };
+  const docs: { id: string; data: any }[] = [];
+  for (const m of await c.fetchRaw(batch)) { // до 200 КБ на письмо: текст и заголовки, без тяжёлых вложений
+    try {
+      const p: any = await PostalMime.parse(m.raw);
+      if (!p.messageId) p.messageId = `<${kind}-${v}-${m.uid}@local>`;
+      docs.push({ id: await emailId(p.messageId), data: toDoc(p, kind, m.uid, match) });
+    } catch (e) { console.error("parse", path, m.uid, e); }
+  }
+  const uniq = [...new Map(docs.map((d) => [d.id, d])).values()]; // одно письмо может лежать в ящике дважды
+  const old = await existing(uniq.map((d) => d.id));
+  for (const d of uniq) {
+    const o = old.get(d.id);
+    if (o) { // уже есть (например, отправлено из CRM) — не теряем ручную привязку и пометки
+      d.data = { ...d.data, ...(o.venueManual ? { venueId: o.venueId, venueManual: true } : {}), ...(o.draftId ? { draftId: o.draftId } : {}), ...(o.sentFromCrm ? { sentFromCrm: true } : {}), ...(o.read ? { read: o.read } : {}), ...(o.logged ? { logged: true } : {}) };
+    } else added++;
+  }
+  await putDocs("emails", uniq);
+  st.lastUid = Math.max(st.lastUid, ...batch); // сдвигаемся только после успешной записи
+  return { added, more };
 }
 
 async function sync() {
@@ -168,7 +166,7 @@ async function sync() {
   st.runningUntil = new Date(Date.now() + 90_000).toISOString();
   await putDocs("mailsync", [{ id: "state", data: st }]);
   const res: any = { added: 0, more: false };
-  let c: ImapFlow | null = null;
+  let c: Imap | null = null;
   try {
     c = await imap();
     const match = await venueMatcher();
@@ -178,6 +176,7 @@ async function sync() {
       if (!path) continue;
       const fs = (st.folders[kind] = st.folders[kind] || { uidValidity: "", lastUid: 0 });
       const r = await syncFolder(c, path, kind, fs, match);
+      console.log("sync:", kind, JSON.stringify(r));
       res.added += r.added; res.more = res.more || r.more;
     }
     st.lastOkAt = new Date().toISOString(); st.lastError = ""; st.sentPath = sp;
@@ -232,15 +231,13 @@ async function send(b: any, user: any) {
   const messageId = `<${crypto.randomUUID()}@icecraft.ee>`;
   const opts: any = { from: { name: "Jaan Malgin", address: USER }, to, cc: cc.length ? cc : undefined, subject, text, html, messageId, date: new Date() };
   if (b.inReplyTo) { opts.inReplyTo = String(b.inReplyTo); opts.references = String(b.references || b.inReplyTo); }
-  const raw: Uint8Array = await new (MailComposer as any)(opts).compile().build();
-
-  const tr = nodemailer.createTransport({ host: HOST, port: 465, secure: true, auth: { user: USER, pass: PASS } });
-  await tr.sendMail({ envelope: { from: USER, to: [...to, ...cc] }, raw });
+  const raw = buildMime({ from: opts.from, to, cc, subject, text, html, messageId, inReplyTo: opts.inReplyTo, references: opts.references, date: opts.date });
+  await smtpSend(await Deno.connectTls({ hostname: HOST, port: 465 }), USER, PASS, USER, [...to, ...cc], raw);
 
   let appended = false, appendError = "";
   try {
     const c = await imap();
-    try { const sp = await sentPath(c); if (sp) { await c.append(sp, raw, ["\\Seen"]); appended = true; } else appendError = "папка «Отправленные» не найдена"; }
+    try { const sp = await sentPath(c); if (sp) { await c.append(sp, raw); appended = true; } else appendError = "папка «Отправленные» не найдена"; }
     finally { try { await c.logout(); } catch (_) { /* */ } }
   } catch (e) { appendError = String((e as Error)?.message || e).slice(0, 200); }
 
