@@ -481,7 +481,7 @@ const PRIS=["A+","A","B","C","D"];
 const ACT=[["email","Письмо"],["reply","Ответ клиента"],["call","Звонок"],["meeting","Встреча"],["sample","Образец"],["note","Заметка"]];
 const ACT_L=Object.fromEntries(ACT);
 const SKUS=[["c555","Cube 5×5×5 cm",0.50,24],["c565","Cube 5×6×5 cm",0.55,20],["col","Collins 3,5×3,5×13 cm",0.55,20],["sph","Sphere 6,5 cm",1.30,9],["c436","Custom 4,3×4,3×6,3 cm",0.70,0]];
-const DEF={sampleDays:3,followUpDays:7,atRiskWeeks:4,dormantWeeks:6,riskRecontactDays:7,deliveryFee:8,vatRate:24};
+const DEF={sampleDays:3,followUpDays:7,dailyEmailLimit:15,atRiskWeeks:4,dormantWeeks:6,riskRecontactDays:7,deliveryFee:8,vatRate:24};
 const CUST=["trial","repeat","regular"];
 const DOW=["воскресенье","понедельник","вторник","среда","четверг","пятница","суббота"];
 const MON=["января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"];
@@ -776,7 +776,7 @@ function viewToday(H){
   const waiting=S.venues.filter(v=>!v.archive&&v.stage==="sent").length,samples=S.venues.filter(v=>!v.archive&&v.stage==="sample").length;
   const posts=S.drafts.filter(x=>x.status==="new"&&x.kind==="social").length;
   h+=nbHero(dDay,dOrders);
-  h+=`<div class="qchips"><span class="qchip"><span class="qdot qd-late"></span>Срочно <b>${late.length}</b></span><span class="qchip"><span class="qdot qd-today"></span>Сегодня <b>${tod.length}</b></span><span class="qchip"><span class="dot lead"></span>Ждут ответа <b>${waiting}</b></span><span class="qchip"><span class="dot sample"></span>Образцы в тесте <b>${samples}</b></span><button class="qchip" data-tab="deliveries">${ic("truck",14)}${dow===4?"Сегодня":"Четверг "+fmt(thu)}: <b>${dOrders.length}</b> ${dOrders.length===1?"доставка":dOrders.length>=2&&dOrders.length<=4?"доставки":"доставок"}</button>${posts?`<button class="qchip" data-tab="marketing">${ic("spark",14)}Посты <b>${posts}</b></button>`:""}</div>`;
+  h+=`<div class="qchips">${mailLimitHTML()}<span class="qchip"><span class="qdot qd-late"></span>Срочно <b>${late.length}</b></span><span class="qchip"><span class="qdot qd-today"></span>Сегодня <b>${tod.length}</b></span><span class="qchip"><span class="dot lead"></span>Ждут ответа <b>${waiting}</b></span><span class="qchip"><span class="dot sample"></span>Образцы в тесте <b>${samples}</b></span><button class="qchip" data-tab="deliveries">${ic("truck",14)}${dow===4?"Сегодня":"Четверг "+fmt(thu)}: <b>${dOrders.length}</b> ${dOrders.length===1?"доставка":dOrders.length>=2&&dOrders.length<=4?"доставки":"доставок"}</button>${posts?`<button class="qchip" data-tab="marketing">${ic("spark",14)}Посты <b>${posts}</b></button>`:""}</div>`;
   const grp=(title,list,empty)=>`<section class="panel qgroup"><div class="qhead"><h2>${title}</h2><span class="small muted">${list.length}</span></div>${list.length?list.map(qRow).join(""):`<p class="small muted qempty">${empty}</p>`}</section>`;
   const unr=S.emails.filter(m=>S.mailSeen[m.id]||mailUnread().includes(m));
   if(unr.length) h+=`<section class="panel"><div class="qhead"><h2>Новые письма</h2><span class="small muted">${unr.length}</span></div><div class="mails">${unr.slice(0,8).map(m=>mailItemHTML(m,true)).join("")}</div>${unr.length>8?`<button class="btn sm" data-tab="mail">Все письма</button>`:""}</section>`;
@@ -1127,6 +1127,7 @@ function viewSettings(){
   return `<h1>Правила подсказок</h1><div class="panel" style="max-width:640px"><div class="grid2">
   ${row("sampleDays","Фидбек по образцу через","дней после образца")}
   ${row("followUpDays","Follow-up после письма через","дней без ответа")}
+  ${row("dailyEmailLimit","Лимит писем в день","новых писем заведениям (ответы клиентам не считаются)")}
   ${row("atRiskWeeks","«Под риском» после","недель без заказа")}
   ${row("dormantWeeks","«Спящий» после","недель без заказа")}
   ${row("riskRecontactDays","Не напоминать о клиенте под риском","дней после последнего контакта")}
@@ -1706,8 +1707,12 @@ function composeHTML(){const c=S.compose;if(!c) return "";
   return `<div class="panel compose" id="compose"><h3 style="margin:0">${c.inReplyTo?"Ответ":c.draftId?"Письмо из черновика агента":"Новое письмо"}${v&&c.ctx==="tab"?" · "+esc(v.name):""}</h3>
   <div class="grid2"><label class="f full">Кому<input type="text" id="c-to" value="${esc(c.to||"")}" placeholder="адрес@заведения.ee; можно несколько через запятую"></label><label class="f full">Копия<input type="text" id="c-cc" value="${esc(c.cc||"")}"></label><label class="f full">Тема<input type="text" id="c-sub" value="${esc(c.subject||"")}"></label><label class="f full">Текст<textarea id="c-text" rows="14">${esc(c.text||"")}</textarea></label></div>
   <label class="small row" style="gap:6px;align-items:center"><input type="checkbox" id="c-sig" ${c.sig!==false?"checked":""} style="width:auto"> Добавить подпись IceCraft (Jaan Malgin, телефон, сайт)</label>
-  <p class="small muted">Уходит с jaan@icecraft.ee, копия появится в «Отправленных» Outlook. Если в тексте уже есть подпись — снимите галочку.</p>
+  <p class="small muted">Уходит с jaan@icecraft.ee, копия появится в «Отправленных» Outlook. Если в тексте уже есть подпись — снимите галочку.${c.inReplyTo?"":` Новых писем сегодня: <b>${mailsToday()} из ${mailLimit()}</b>.`}</p>
   <div class="row"><button class="btn primary" data-act="mailSend">Отправить…</button><button class="btn ghost" data-act="mailCancel">Отмена</button></div></div>`;}
+function localDay(iso){if(!iso) return "";const d=new Date(iso);return isNaN(d)?"":d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());}
+function mailsToday(){const t=today();return S.emails.filter(m=>m.direction==="out"&&!m.inReplyTo&&localDay(m.date)===t).length;}
+function mailLimit(){return Number(S.settings.dailyEmailLimit)||DEF.dailyEmailLimit;}
+function mailLimitHTML(){const n=mailsToday(),L=mailLimit();return `<span class="qchip" title="Новые письма заведениям сегодня (ответы не считаются)"><span class="qdot ${n>=L?"qd-late":"qd-today"}"></span>Писем сегодня <b>${n}/${L}</b></span>`;}
 async function callMail(body){
   const {data,error}=await window.CRM.sb.functions.invoke("mail",{body});
   if(error){let msg=error.message||"ошибка";try{const j=await error.context.json();if(j&&j.error) msg=j.error;}catch(_){}throw new Error(msg);}
@@ -1813,6 +1818,7 @@ document.addEventListener("click",async e=>{
   switch(d.act){
     case "mailSend":{readCompose();const c=S.compose;if(!c) break;if(!guard()) break;
       if(!c.to.trim()){toast("Укажите, кому");break;}if(!c.subject.trim()){toast("Укажите тему");break;}if(!c.text.trim()){toast("Пустой текст");break;}
+      if(!c.inReplyTo&&mailsToday()>=mailLimit()){toast(`Лимит ${mailLimit()} новых писем в день уже набран — отправьте завтра (ответы клиентам можно)`);break;}
       if(!c.confirm){c.confirm=true;rerenderCompose();break;}
       await mailSend();break;}
     case "mailBack":{if(S.compose){readCompose();S.compose.confirm=false;rerenderCompose();}break;}
