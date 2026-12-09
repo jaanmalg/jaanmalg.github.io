@@ -553,14 +553,14 @@ function computeHints(){
       const late=daysSince(v.nextActionAt);
       H.due.push({v,k:"due",why:v.nextAction+(late>0?` · просрочено на ${late} дн.`:" · на сегодня")});
     }
-    if(v.stage==="sample"){
+    if(v.stage==="sample"&&v.managedBy!=="other"){
       if(!v.sampleAt) H.data.push({v,why:"стадия «Образец», но не указана дата образца"});
       else{
         const d=daysSince(v.sampleAt), after=v.lastContactAt&&v.lastContactAt>v.sampleAt;
         if(d>=st.sampleDays&&!after&&!snz("sample")) H.sample.push({v,k:"sample",tpl:"sample",why:`образец ${fmt(v.sampleAt)} · ${d} дн. без фидбека`});
       }
     }
-    if(v.stage==="sent"){
+    if(v.stage==="sent"&&v.managedBy!=="other"){
       if(!v.lastContactAt) H.data.push({v,why:"написали, но дата письма не указана"});
       else{const d=daysSince(v.lastContactAt);
         if(d>=st.followUpDays&&!snz("follow")) H.follow.push({v,k:"follow",tpl:"follow",why:`письмо ${fmt(v.lastContactAt)} · ${d} дн. без ответа`});}
@@ -701,7 +701,7 @@ function todayQueue(H){
   for(const x of H.sample) add(x.v,{kind:"hint",k:"sample",tpl:"sample",u:"today",what:"Спросить фидбек по образцу",why:x.why});
   for(const x of H.follow) add(x.v,{kind:"hint",k:"follow",tpl:"follow",u:daysSince(x.v.lastContactAt)>=14?"late":"today",what:"Follow-up",why:x.why});
   for(const x of H.risk) add(x.v,{kind:"hint",k:"risk",tpl:"risk",u:"today",what:"Давно не заказывали",why:x.why,suggest:x.suggest});
-  for(const dr of S.drafts) if(dr.status==="new"&&dr.kind!=="social"&&!Q.has(dr.venueId)){const v=vById(dr.venueId);if(v) add(v,{kind:"draft",u:"today",what:DK_L[dr.kind]||"Письмо",why:dr.reason?dr.reason.split(/[.;]/)[0]:"черновик агента"});}
+  for(const dr of S.drafts) if(dr.status==="new"&&dr.kind!=="social"&&!Q.has(dr.venueId)){const v=vById(dr.venueId);if(v&&!(v.nextActionAt&&v.nextActionAt>wk)) add(v,{kind:"draft",u:"today",what:DK_L[dr.kind]||"Письмо",why:dr.reason?dr.reason.split(/[.;]/)[0]:"черновик агента"});}
   const list=[...Q.values()];
   for(const q of list){q.draft=draftFor(q.v.id);q.main=q.items.find(i=>i.kind==="task")||q.items[0];
     q.mail=!!q.draft||q.items.some(i=>i.kind==="hint"&&i.tpl)||(q.main.kind==="task"&&isMailTask(q.v));}
