@@ -859,6 +859,8 @@ function draftsSection(list){
   return `<section><div class="sec-h"><h2>Черновики от агентов · ${list.length}</h2><span class="small muted">проверьте, поправьте и отправьте из CRM («Отправить из CRM») или из почты</span></div><div class="hints">${list.map(draftCard).join("")}</div></section>`;
 }
 function draftFor(id){return S.drafts.find(d=>d.venueId===id&&d.status==="new"&&d.kind!=="social");}
+// письмо по задаче отправлено → задача-письмо в пределах недели закрыта (иначе в «На этой неделе» строка оставалась с кнопкой «Написал»)
+async function closeMailTask(v){if(v&&v.nextAction&&isMailTask(v)&&(!v.nextActionAt||v.nextActionAt<=addDays(today(),7))) await upd(v.id,{nextAction:"",nextActionAt:""});}
 function isMailTask(v){return /письм|follow|напомн|написать|ответ|спрос|вопрос|e-?mail|mail/i.test(v.nextAction||"");}
 function taskTpl(v){return v.stage==="new"?"cold":v.stage==="sample"?"sample":isCust(v)?"thu":"follow";}
 function taskMailHTML(v){
@@ -1778,7 +1780,7 @@ async function mailSend(){
     const v=c.venueId?vById(c.venueId):null;
     if(c.draftId){const dr=S.drafts.find(x=>x.id===c.draftId);
       if(dr){await S.db.collection("drafts").doc(dr.id).update({status:"sent",sentAt:new Date().toISOString(),finalBody:c.text,edited:c.text.trim()!==(dr.body||"").trim(),via:"crm-mail",emailId:r.id||""});
-        if(v){await logAct(v,"email",(DK_L[dr.kind]||"Письмо")+(c.subject?": "+c.subject:"")+" (из CRM"+(c.text.trim()!==(dr.body||"").trim()?", черновик с правками":", черновик агента")+")");if(v.nextAction&&isMailTask(v)&&v.nextActionAt&&v.nextActionAt<=today()) await upd(v.id,{nextAction:"",nextActionAt:""});}}}
+        if(v){await logAct(v,"email",(DK_L[dr.kind]||"Письмо")+(c.subject?": "+c.subject:"")+" (из CRM"+(c.text.trim()!==(dr.body||"").trim()?", черновик с правками":", черновик агента")+")");await closeMailTask(v);}}}
     else if(v){await logAct(v,"email",(c.inReplyTo?"Ответ":"Письмо")+": "+c.subject+((c.att||[]).length?` (+${c.att.length} фото)`:"")+" (из CRM)");}
     S.compose=null;S.sending=false;rerenderCompose();
     toast(r.appended===false?"Отправлено. Копию в «Отправленные» положить не удалось":"Письмо отправлено");
@@ -1831,7 +1833,7 @@ document.addEventListener("click",async e=>{
     try{const ref=await S.db.collection("venues").add({name:p.name||"Без названия",stage:"new",relation:"",archive:"",lang:"et",priority:"",lat:p.lat,lon:p.lon,geo:"osm",area:p.addr||"",segment:p.kind||"",notes:"Добавлено с карты (OpenStreetMap).",createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()});
       await S.db.collection("places").doc(p.id).update({crmId:ref.id});S.map.sel={type:"v",id:ref.id};toast("Добавлено в CRM: "+(p.name||""));}catch(err){fail(err);}return;}
   if(d.drsent){const dr=S.drafts.find(x=>x.id===d.drsent);if(!dr||!guard()) return;const ta=document.getElementById("tpl-dr:"+dr.id);const finalText=ta?ta.value:dr.body;
-    try{await S.db.collection("drafts").doc(dr.id).update({status:"sent",sentAt:new Date().toISOString(),finalBody:finalText,edited:finalText!==dr.body});const v=vById(dr.venueId);if(v){await logAct(v,"email",(DK_L[dr.kind]||"Письмо")+(dr.subject?": "+dr.subject:"")+" (черновик агента"+(finalText!==dr.body?", с правками":"")+")");if(v.nextAction&&isMailTask(v)&&v.nextActionAt&&v.nextActionAt<=today()) await upd(v.id,{nextAction:"",nextActionAt:""});}toast("Записано как отправленное");}catch(err){fail(err);}return;}
+    try{await S.db.collection("drafts").doc(dr.id).update({status:"sent",sentAt:new Date().toISOString(),finalBody:finalText,edited:finalText!==dr.body});const v=vById(dr.venueId);if(v){await logAct(v,"email",(DK_L[dr.kind]||"Письмо")+(dr.subject?": "+dr.subject:"")+" (черновик агента"+(finalText!==dr.body?", с правками":"")+")");await closeMailTask(v);}toast("Записано как отправленное");}catch(err){fail(err);}return;}
   if(d.drno){if(!guard()) return;try{await S.db.collection("drafts").doc(d.drno).update({status:"rejected",rejectedAt:new Date().toISOString()});toast("Отмечено. Тренер учтёт это в пятницу");}catch(err){fail(err);}return;}
   if(d.copysub){const dr=S.drafts.find(x=>x.id===d.copysub);if(!dr) return;try{await navigator.clipboard.writeText(dr.subject||"");toast("Тема скопирована");}catch(_){toast("Не удалось скопировать");}return;}
   if(d.prop&&d.val){if(!guard()) return;try{await S.db.collection("proposals").doc(d.prop).update({status:d.val,decidedAt:new Date().toISOString()});toast(d.val==="accepted"?"Принято — тренер внесёт в уроки":"Отклонено");}catch(err){fail(err);}return;}
