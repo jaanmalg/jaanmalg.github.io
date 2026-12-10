@@ -225,6 +225,14 @@ aside.drawer{position:fixed;top:0;right:0;bottom:0;width:min(540px,100%);backgro
 .mi-b{white-space:pre-wrap;font-size:13px;line-height:1.5;background:var(--surface-2);border-radius:8px;padding:10px 12px;margin:0 0 8px 26px;max-height:420px;overflow:auto}
 .mi .row{padding:0 0 10px 26px}
 .compose textarea{min-height:220px}
+.c-att{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0 2px}
+.c-att .ph{position:relative;width:76px;height:76px;border-radius:10px;overflow:hidden;border:1px solid var(--line,rgba(255,255,255,.15));background:rgba(127,127,127,.12)}
+.c-att .ph img{width:100%;height:100%;object-fit:cover;display:block}
+.c-att .ph button{position:absolute;top:3px;right:3px;width:22px;height:22px;min-height:0;padding:0;border-radius:50%;border:0;background:rgba(0,0,0,.65);color:#fff;font-size:14px;line-height:22px;cursor:pointer}
+.c-att .ph span{position:absolute;left:0;right:0;bottom:0;font-size:10px;padding:1px 4px;background:rgba(0,0,0,.55);color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.c-att label.addph{width:76px;height:76px;border-radius:10px;border:1px dashed var(--accent,#F4B460);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:12px;cursor:pointer;color:var(--accent,#F4B460)}
+.c-att label.addph b{font-size:22px;line-height:1}
+#compose.dropping{outline:2px dashed var(--accent,#F4B460);outline-offset:4px}
 .mtbl tr.tot td{border-top:2px solid var(--line);font-weight:600}
 .mtbl td.num,.mtbl th{white-space:nowrap}
 .sigc{display:flex;gap:18px;margin:14px 0 4px;padding:12px 0 0;white-space:normal;font-family:Georgia,"Times New Roman",serif;color:var(--ink)}
@@ -1703,12 +1711,53 @@ function rerenderCompose(){if(S.compose&&S.compose.ctx==="tab"||S.tab==="mail"&&
   setTimeout(()=>{const el=$("#compose");if(el) el.scrollIntoView({block:"nearest"});},30);}
 function composeHTML(){const c=S.compose;if(!c) return "";
   const v=c.venueId?vById(c.venueId):null;
-  if(c.confirm) return `<div class="panel compose" id="compose"><h3 style="margin:0">Отправить письмо?</h3><p class="small">Кому: <b>${esc(c.to)}</b>${c.cc?` · копия: ${esc(c.cc)}`:""}<br>Тема: <b>${esc(c.subject)}</b>${v?`<br>Заведение: ${esc(v.name)}`:""}</p><p class="small muted">Письмо уйдёт с jaan@icecraft.ee${c.sig!==false?" с подписью IceCraft":" без подписи"}. Отменить отправку будет нельзя.</p><div class="row"><button class="btn primary" data-act="mailSend" ${S.sending?"disabled":""}>${S.sending?"Отправляю…":"Да, отправить"}</button><button class="btn ghost" data-act="mailBack" ${S.sending?"disabled":""}>Назад к тексту</button></div></div>`;
+  if(c.confirm) return `<div class="panel compose" id="compose"><h3 style="margin:0">Отправить письмо?</h3><p class="small">Кому: <b>${esc(c.to)}</b>${c.cc?` · копия: ${esc(c.cc)}`:""}<br>Тема: <b>${esc(c.subject)}</b>${v?`<br>Заведение: ${esc(v.name)}`:""}${(c.att||[]).length?`<br>Фото: <b>${c.att.length}</b> (${fmtKB(attBytes(c))})`:""}</p><p class="small muted">Письмо уйдёт с jaan@icecraft.ee${c.sig!==false?" с подписью IceCraft":" без подписи"}. Отменить отправку будет нельзя.</p><div class="row"><button class="btn primary" data-act="mailSend" ${S.sending?"disabled":""}>${S.sending?"Отправляю…":"Да, отправить"}</button><button class="btn ghost" data-act="mailBack" ${S.sending?"disabled":""}>Назад к тексту</button></div></div>`;
   return `<div class="panel compose" id="compose"><h3 style="margin:0">${c.inReplyTo?"Ответ":c.draftId?"Письмо из черновика агента":"Новое письмо"}${v&&c.ctx==="tab"?" · "+esc(v.name):""}</h3>
   <div class="grid2"><label class="f full">Кому<input type="text" id="c-to" value="${esc(c.to||"")}" placeholder="адрес@заведения.ee; можно несколько через запятую"></label><label class="f full">Копия<input type="text" id="c-cc" value="${esc(c.cc||"")}"></label><label class="f full">Тема<input type="text" id="c-sub" value="${esc(c.subject||"")}"></label><label class="f full">Текст<textarea id="c-text" rows="14">${esc(c.text||"")}</textarea></label></div>
+  ${attHTML(c)}
   <label class="small row" style="gap:6px;align-items:center"><input type="checkbox" id="c-sig" ${c.sig!==false?"checked":""} style="width:auto"> Добавить подпись IceCraft (Jaan Malgin, телефон, сайт)</label>
   <p class="small muted">Уходит с jaan@icecraft.ee, копия появится в «Отправленных» Outlook. Если в тексте уже есть подпись — снимите галочку.${c.inReplyTo?"":` Новых писем сегодня: <b>${mailsToday()} из ${mailLimit()}</b>.`}</p>
   <div class="row"><button class="btn primary" data-act="mailSend">Отправить…</button><button class="btn ghost" data-act="mailCancel">Отмена</button></div></div>`;}
+/* ---------- фото к письму ---------- */
+const ATT_MAX=10,ATT_TOTAL=14*1024*1024;
+function attBytes(c){return (c.att||[]).reduce((n,a)=>n+Math.floor(a.data.length*3/4),0);}
+function fmtKB(n){return n>=1048576?(n/1048576).toFixed(1).replace(".",",")+" МБ":Math.max(1,Math.round(n/1024))+" КБ";}
+function attHTML(c){const a=c.att||[];
+  return `<div class="c-att" id="c-att">${a.map((x,i)=>`<div class="ph" title="${esc(x.name)} · ${fmtKB(Math.floor(x.data.length*3/4))}"><img src="data:${x.type};base64,${x.data}" alt=""><button type="button" data-attdel="${i}" aria-label="Убрать фото">×</button><span>${esc(x.name)}</span></div>`).join("")}
+  ${a.length<ATT_MAX?`<label class="addph" title="Прикрепить фото (можно перетащить или вставить Ctrl+V)"><b>＋</b>Фото<input type="file" id="c-file" accept="image/*" multiple hidden></label>`:""}
+  ${S.attBusy?`<span class="small muted">Готовлю фото…</span>`:a.length?`<span class="small muted">${a.length} фото · ${fmtKB(attBytes(c))}</span>`:`<span class="small muted">Фото можно перетащить сюда или вставить из буфера</span>`}</div>`;}
+function refreshAtt(){const el=$("#c-att");if(el&&S.compose) el.outerHTML=attHTML(S.compose);}
+function blobToB64(b){return new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(",")[1]||"");r.onerror=()=>no(r.error);r.readAsDataURL(b);});}
+async function shrinkPhoto(f){
+  // уменьшаем до 1920 px по длинной стороне и сохраняем в JPEG — письмо остаётся лёгким
+  const MAX=1920;
+  if(/gif$/i.test(f.type)&&f.size<4e6) return {name:f.name,type:"image/gif",data:await blobToB64(f)};
+  let img;
+  try{img=await createImageBitmap(f,{imageOrientation:"from-image"});}
+  catch(_){img=await new Promise((ok,no)=>{const u=URL.createObjectURL(f),im=new Image();im.onload=()=>{ok(im);};im.onerror=()=>{URL.revokeObjectURL(u);no(new Error("не открылось"));};im.src=u;});}
+  const w=img.width||img.naturalWidth,h=img.height||img.naturalHeight,k=Math.min(1,MAX/Math.max(w,h));
+  const cv=document.createElement("canvas");cv.width=Math.round(w*k);cv.height=Math.round(h*k);
+  const ctx=cv.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,cv.width,cv.height);ctx.drawImage(img,0,0,cv.width,cv.height);
+  const blob=await new Promise(ok=>cv.toBlob(ok,"image/jpeg",0.85));
+  if(!blob) throw new Error("не удалось сжать");
+  if(k===1&&/jpe?g$/i.test(f.type)&&f.size<=blob.size) return {name:f.name,type:"image/jpeg",data:await blobToB64(f)};
+  return {name:(f.name||"photo").replace(/\.[^.]+$/,"")+".jpg",type:"image/jpeg",data:await blobToB64(blob)};
+}
+async function addPhotos(files){
+  const c=S.compose;if(!c||c.confirm) return;readCompose();c.att=c.att||[];
+  const list=[...files].filter(f=>/^image\//i.test(f.type)||/\.(heic|heif)$/i.test(f.name||""));
+  if(!list.length){toast("Можно прикреплять только фото");return;}
+  S.attBusy=true;refreshAtt();let skipped=0;
+  for(const f of list){
+    if(c.att.length>=ATT_MAX){toast(`Не больше ${ATT_MAX} фото в одном письме`);break;}
+    try{const a=await shrinkPhoto(f);if(!a.name) a.name="photo-"+(c.att.length+1)+".jpg";
+      if(attBytes(c)+Math.floor(a.data.length*3/4)>ATT_TOTAL){toast("Фото вместе больше 14 МБ — остальные не добавлены");break;}
+      c.att.push(a);}
+    catch(_){skipped++;}
+  }
+  S.attBusy=false;if(S.compose===c) refreshAtt();
+  if(skipped) toast(skipped===1?"Одно фото не удалось открыть в этом браузере":"Не удалось открыть фото: "+skipped);
+}
 function localDay(iso){if(!iso) return "";const d=new Date(iso);return isNaN(d)?"":d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());}
 function mailsToday(){const t=today();return S.emails.filter(m=>m.direction==="out"&&!m.inReplyTo&&localDay(m.date)===t).length;}
 function mailLimit(){return Number(S.settings.dailyEmailLimit)||DEF.dailyEmailLimit;}
@@ -1725,12 +1774,12 @@ async function mailSend(){
   try{
     let body=c.text,quote="";const qi=c.quoteMarker?c.text.indexOf(c.quoteMarker):-1;if(qi>=0){body=c.text.slice(0,qi).trimEnd();quote=c.text.slice(qi);}
     if(!body.trim()){throw new Error("напишите ответ над цитатой");}
-    const r=await callMail({action:"send",to:c.to,cc:c.cc,subject:c.subject,text:body,quote,venueId:c.venueId||"",inReplyTo:c.inReplyTo||"",references:c.references||"",draftId:c.draftId||"",signature:c.sig!==false});
+    const r=await callMail({action:"send",to:c.to,cc:c.cc,subject:c.subject,text:body,quote,venueId:c.venueId||"",inReplyTo:c.inReplyTo||"",references:c.references||"",draftId:c.draftId||"",signature:c.sig!==false,attachments:(c.att||[]).map(a=>({name:a.name,type:a.type,data:a.data}))});
     const v=c.venueId?vById(c.venueId):null;
     if(c.draftId){const dr=S.drafts.find(x=>x.id===c.draftId);
       if(dr){await S.db.collection("drafts").doc(dr.id).update({status:"sent",sentAt:new Date().toISOString(),finalBody:c.text,edited:c.text.trim()!==(dr.body||"").trim(),via:"crm-mail",emailId:r.id||""});
         if(v){await logAct(v,"email",(DK_L[dr.kind]||"Письмо")+(c.subject?": "+c.subject:"")+" (из CRM"+(c.text.trim()!==(dr.body||"").trim()?", черновик с правками":", черновик агента")+")");if(v.nextAction&&isMailTask(v)&&v.nextActionAt&&v.nextActionAt<=today()) await upd(v.id,{nextAction:"",nextActionAt:""});}}}
-    else if(v){await logAct(v,"email",(c.inReplyTo?"Ответ":"Письмо")+": "+c.subject+" (из CRM)");}
+    else if(v){await logAct(v,"email",(c.inReplyTo?"Ответ":"Письмо")+": "+c.subject+((c.att||[]).length?` (+${c.att.length} фото)`:"")+" (из CRM)");}
     S.compose=null;S.sending=false;rerenderCompose();
     toast(r.appended===false?"Отправлено. Копию в «Отправленные» положить не удалось":"Письмо отправлено");
   }catch(err){S.sending=false;if(S.compose) S.compose.confirm=false;rerenderCompose();toast("Не отправлено: "+err.message);}
@@ -1815,8 +1864,9 @@ document.addEventListener("click",async e=>{
   if(d.drmail){const dr=S.drafts.find(x=>x.id===d.drmail);if(!dr) return;const v=vById(dr.venueId);const ta=document.getElementById("tpl-dr:"+dr.id)||document.getElementById("tpl-q:"+dr.venueId);
     if(!v){toast("Заведение черновика не найдено");return;}
     S.tab=S.tab||"today";openVenue(v.id);startCompose({ctx:"drawer",venueId:v.id,to:dr.to||v.email||"",cc:dr.cc||"",subject:dr.subject||"",text:ta?ta.value:(dr.body||""),draftId:dr.id,draftBody:dr.body||""});return;}
+  if(d.attdel!==undefined&&S.compose){readCompose();(S.compose.att||[]).splice(+d.attdel,1);refreshAtt();return;}
   switch(d.act){
-    case "mailSend":{readCompose();const c=S.compose;if(!c) break;if(!guard()) break;
+    case "mailSend":{if(S.attBusy){toast("Подождите — фото ещё готовятся");break;}readCompose();const c=S.compose;if(!c) break;if(!guard()) break;
       if(!c.to.trim()){toast("Укажите, кому");break;}if(!c.subject.trim()){toast("Укажите тему");break;}if(!c.text.trim()){toast("Пустой текст");break;}
       if(!c.inReplyTo&&mailsToday()>=mailLimit()){toast(`Лимит ${mailLimit()} новых писем в день уже набран — отправьте завтра (ответы клиентам можно)`);break;}
       if(!c.confirm){c.confirm=true;rerenderCompose();break;}
@@ -1890,6 +1940,7 @@ document.addEventListener("change",async e=>{
   const id=e.target.id;
   if(e.target.dataset&&e.target.dataset.mf){S.map.f[e.target.dataset.mf]=e.target.checked;S.map.sel=null;if(ML.popup){ML.popup.remove();ML.popup=null;}mapRefresh();return;}
   if(e.target.dataset&&e.target.dataset.maillink){if(!guard()) return;const vid=e.target.value;try{await S.db.collection("emails").doc(e.target.dataset.maillink).update({venueId:vid,venueManual:true});toast(vid?"Письмо привязано к заведению":"Привязка снята");}catch(err){fail(err);}return;}
+  if(id==="c-file"){const fl=e.target.files;if(fl&&fl.length) await addPhotos(fl);return;}
   if(id==="dDate"){S.dDate=e.target.value||nextThu();render();return;}
   if(id==="d-rel"){const v=vById(S.open);await upd(v.id,{relation:e.target.value});return;}
   if(id==="d-arch"){const v=vById(S.open);await upd(v.id,{archive:e.target.value});toast(e.target.value?"Перенесено в архив: "+ARCH_L[e.target.value]:"Возвращено в работу");return;}
@@ -1913,9 +1964,11 @@ document.addEventListener("keydown",e=>{
 });
 /* drag & drop on board */
 document.addEventListener("dragstart",e=>{const c=e.target.closest&&e.target.closest("[data-drag]");if(c){e.dataTransfer.setData("text/plain",c.dataset.drag);e.dataTransfer.effectAllowed="move";}});
-document.addEventListener("dragover",e=>{const col=e.target.closest&&e.target.closest("[data-col]");if(col){e.preventDefault();document.querySelectorAll(".col.over").forEach(x=>x!==col&&x.classList.remove("over"));col.classList.add("over");}});
+document.addEventListener("dragover",e=>{const cp=e.target.closest&&e.target.closest("#compose");if(cp&&S.compose&&e.dataTransfer&&[...e.dataTransfer.types].includes("Files")){e.preventDefault();cp.classList.add("dropping");return;}const col=e.target.closest&&e.target.closest("[data-col]");if(col){e.preventDefault();document.querySelectorAll(".col.over").forEach(x=>x!==col&&x.classList.remove("over"));col.classList.add("over");}});
 document.addEventListener("dragleave",e=>{const col=e.target.closest&&e.target.closest("[data-col]");if(col&&!col.contains(e.relatedTarget)) col.classList.remove("over");});
-document.addEventListener("drop",async e=>{const col=e.target.closest&&e.target.closest("[data-col]");if(!col) return;e.preventDefault();col.classList.remove("over");const id=e.dataTransfer.getData("text/plain");const v=vById(id);if(v&&v.stage!==col.dataset.col){await upd(id,{stage:col.dataset.col});toast(v.name+" → "+STAGE_L[col.dataset.col]);}});
+document.addEventListener("dragleave",e=>{const cp=e.target.closest&&e.target.closest("#compose");if(cp&&!cp.contains(e.relatedTarget)) cp.classList.remove("dropping");});
+document.addEventListener("paste",async e=>{const cp=e.target.closest&&e.target.closest("#compose");if(!cp||!S.compose) return;const fl=[...(e.clipboardData&&e.clipboardData.files||[])].filter(f=>/^image\//i.test(f.type));if(!fl.length) return;e.preventDefault();await addPhotos(fl);});
+document.addEventListener("drop",async e=>{const cp=e.target.closest&&e.target.closest("#compose");if(cp&&S.compose&&e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files.length){e.preventDefault();cp.classList.remove("dropping");await addPhotos(e.dataTransfer.files);return;}const col=e.target.closest&&e.target.closest("[data-col]");if(!col) return;e.preventDefault();col.classList.remove("over");const id=e.dataTransfer.getData("text/plain");const v=vById(id);if(v&&v.stage!==col.dataset.col){await upd(id,{stage:col.dataset.col});toast(v.name+" → "+STAGE_L[col.dataset.col]);}});
 
 function renderSearch(q){
   const box=$("#sres");if(!box) return;q=(q||"").trim().toLowerCase();

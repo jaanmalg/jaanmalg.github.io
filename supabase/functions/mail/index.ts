@@ -1,13 +1,13 @@
 // IceCraft CRM — почта jaan@icecraft.ee в CRM.
 //   POST {action:"sync"}  — забирает новые письма из «Входящих» и «Отправленных» (IMAP) в коллекцию emails.
 //                           Запускается по расписанию (pg_cron) и кнопкой «Проверить почту» в CRM.
-//   POST {action:"send", to, cc?, subject, text, quote?, venueId?, inReplyTo?, references?, draftId?, signature?}
+//   POST {action:"send", to, cc?, subject, text, quote?, venueId?, inReplyTo?, references?, draftId?, signature?, attachments?:[{name,type,data(base64)}]}
 //                         — только для вошедшего пользователя CRM (owner/editor): отправляет письмо (SMTP 465),
 //                           кладёт копию в «Отправленные» и сразу пишет его в emails.
 // Секреты функции: MAIL_PASSWORD (обязательно), MAIL_USER, MAIL_HOST (по умолчанию jaan@icecraft.ee / mail.adm.tools).
 import { createClient } from "npm:@supabase/supabase-js@2";
 import PostalMime from "npm:postal-mime@2.4.4";
-import { Imap, smtpSend, buildMime } from "./wire.ts";
+import { Imap, smtpSend, buildMime, type Att } from "./wire.ts";
 
 const HOST = Deno.env.get("MAIL_HOST") || "mail.adm.tools";
 const USER = (Deno.env.get("MAIL_USER") || "jaan@icecraft.ee").toLowerCase();
@@ -152,7 +152,7 @@ async function syncFolder(c: Imap, path: string, kind: string, st: any, match: M
   for (const d of uniq) {
     const o = old.get(d.id);
     if (o) { // уже есть (например, отправлено из CRM) — не теряем ручную привязку и пометки
-      d.data = { ...d.data, ...(o.venueManual ? { venueId: o.venueId, venueManual: true } : {}), ...(o.draftId ? { draftId: o.draftId } : {}), ...(o.sentFromCrm ? { sentFromCrm: true } : {}), ...(o.read ? { read: o.read } : {}), ...(o.logged ? { logged: true } : {}) };
+      d.data = { ...d.data, ...(o.venueManual ? { venueId: o.venueId, venueManual: true } : {}), ...(o.draftId ? { draftId: o.draftId } : {}), ...(o.sentFromCrm ? { sentFromCrm: true } : {}), ...(o.sentFromCrm && o.attachments?.length ? { attachments: o.attachments } : {}), ...(o.read ? { read: o.read } : {}), ...(o.logged ? { logged: true } : {}) };
     } else added++;
   }
   await putDocs("emails", uniq);
@@ -211,6 +211,26 @@ async function member(req: Request) {
   return data && ["owner", "editor"].includes(data.role) ? ud.user : null;
 }
 
+// фото к письму: до 10 картинок, всего до 15 МБ (CRM заранее сжимает их в браузере)
+const ATT_MAX = 10, ATT_BYTES = 15 * 1024 * 1024;
+function attachmentsIn(list: unknown): Att[] {
+  if (!Array.isArray(list) || !list.length) return [];
+  if (list.length > ATT_MAX) throw new Error(`Слишком много фото (больше ${ATT_MAX})`);
+  let total = 0;
+  return list.map((a: any, i: number) => {
+    const type = String(a?.type || "").toLowerCase();
+    if (!/^image\/(jpeg|png|gif|webp|heic|heif)$/.test(type)) throw new Error("Можно прикреплять только фото (JPEG, PNG, GIF, WebP, HEIC)");
+    const b64 = String(a?.data || "").replace(/^data:[^,]*,/, "").replace(/\s+/g, "");
+    if (!b64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) throw new Error("Повреждённый файл фото");
+    total += Math.floor(b64.length * 3 / 4);
+    if (total > ATT_BYTES) throw new Error("Фото вместе больше 15 МБ — уберите часть");
+    const ext = type.split("/")[1].replace("jpeg", "jpg");
+    let name = String(a?.name || "").replace(/[\r\n"\\/]+/g, " ").trim().slice(0, 100) || `photo-${i + 1}.${ext}`;
+    if (!/\.[a-z0-9]{2,5}$/i.test(name)) name += "." + ext;
+    return { name, type, b64 };
+  });
+}
+
 async function send(b: any, user: any) {
   if (!PASS) throw new Error("Нет секрета MAIL_PASSWORD в настройках функции");
   const to = splitAddr(b.to), cc = splitAddr(b.cc);
@@ -223,6 +243,7 @@ async function send(b: any, user: any) {
   if (!subject) throw new Error("Пустая тема");
   if (!body) throw new Error("Пустой текст письма");
   if (body.length > 20000) throw new Error("Слишком длинный текст");
+  const atts = attachmentsIn(b.attachments);
   const sig = b.signature !== false;
   const quote = String(b.quote || "").replace(/\r/g, "").trim().slice(0, 20000); // цитата идёт после подписи
   const text = body + (sig ? SIG_TXT : "") + (quote ? "\n\n" + quote : "");
@@ -231,7 +252,7 @@ async function send(b: any, user: any) {
   const messageId = `<${crypto.randomUUID()}@icecraft.ee>`;
   const opts: any = { from: { name: "Jaan Malgin", address: USER }, to, cc: cc.length ? cc : undefined, subject, text, html, messageId, date: new Date() };
   if (b.inReplyTo) { opts.inReplyTo = String(b.inReplyTo); opts.references = String(b.references || b.inReplyTo); }
-  const raw = buildMime({ from: opts.from, to, cc, subject, text, html, messageId, inReplyTo: opts.inReplyTo, references: opts.references, date: opts.date });
+  const raw = buildMime({ from: opts.from, to, cc, subject, text, html, messageId, inReplyTo: opts.inReplyTo, references: opts.references, date: opts.date, attachments: atts });
   await smtpSend(await Deno.connectTls({ hostname: HOST, port: 465 }), USER, PASS, USER, [...to, ...cc], raw);
 
   let appended = false, appendError = "";
@@ -248,7 +269,7 @@ async function send(b: any, user: any) {
   await putDocs("emails", [{ id, data: {
     messageId, inReplyTo: opts.inReplyTo || "", references: opts.references || "", folder: "Sent", uid: 0, direction: "out",
     from: { address: USER, name: "Jaan Malgin" }, to: to.map((a) => ({ address: a, name: "" })), cc: cc.map((a) => ({ address: a, name: "" })),
-    subject, date: now, text: text.slice(0, TEXT_MAX), main: body.slice(0, 6000), snippet: body.replace(/\s+/g, " ").slice(0, 220), attachments: [],
+    subject, date: now, text: text.slice(0, TEXT_MAX), main: body.slice(0, 6000), snippet: body.replace(/\s+/g, " ").slice(0, 220), attachments: atts.map((a) => ({ name: a.name, type: a.type, size: Math.floor(a.b64.length * 3 / 4) })),
     venueId, venueManual: !!b.venueId, sentFromCrm: true, sentBy: user.email || "", draftId: b.draftId || "", syncedAt: now, read: true,
     ...(appended ? {} : { appendError }),
   } }]);

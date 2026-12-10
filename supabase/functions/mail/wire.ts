@@ -143,14 +143,21 @@ const b64u = (s: string) => { const b = enc.encode(s); let bin = ""; for (let i 
 const wrap76 = (s: string) => s.replace(/.{1,76}/g, "$&\r\n").trimEnd();
 const hdr = (s: string) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64u(s)}?=`);
 const addrH = (a: { name?: string; address: string }) => (a.name ? `${hdr(a.name).includes("=?") ? hdr(a.name) : q(a.name)} <${a.address}>` : a.address);
-export function buildMime(o: { from: { name: string; address: string }; to: string[]; cc: string[]; subject: string; text: string; html: string; messageId: string; inReplyTo?: string; references?: string; date: Date }) {
+export type Att = { name: string; type: string; b64: string };
+export function buildMime(o: { from: { name: string; address: string }; to: string[]; cc: string[]; subject: string; text: string; html: string; messageId: string; inReplyTo?: string; references?: string; date: Date; attachments?: Att[] }) {
   const bnd = "=_icecraft_" + crypto.randomUUID().replace(/-/g, "");
+  const atts = o.attachments || [];
+  const mix = "=_icecraft_mix_" + crypto.randomUUID().replace(/-/g, "");
   const h = [
     `From: ${addrH(o.from)}`, `To: ${o.to.join(", ")}`, ...(o.cc.length ? [`Cc: ${o.cc.join(", ")}`] : []),
     `Subject: ${hdr(o.subject)}`, `Date: ${o.date.toUTCString().replace("GMT", "+0000")}`, `Message-ID: ${o.messageId}`,
     ...(o.inReplyTo ? [`In-Reply-To: ${o.inReplyTo}`, `References: ${o.references || o.inReplyTo}`] : []),
-    "MIME-Version: 1.0", `Content-Type: multipart/alternative; boundary="${bnd}"`,
+    "MIME-Version: 1.0", atts.length ? `Content-Type: multipart/mixed; boundary="${mix}"` : `Content-Type: multipart/alternative; boundary="${bnd}"`,
   ];
   const part = (type: string, body: string) => [`--${bnd}`, `Content-Type: ${type}; charset=utf-8`, "Content-Transfer-Encoding: base64", "", wrap76(b64u(body))].join("\r\n");
-  return enc.encode(h.join("\r\n") + "\r\n\r\n" + part("text/plain", o.text) + "\r\n" + part("text/html", o.html) + `\r\n--${bnd}--\r\n`);
+  const alt = part("text/plain", o.text) + "\r\n" + part("text/html", o.html) + `\r\n--${bnd}--\r\n`;
+  if (!atts.length) return enc.encode(h.join("\r\n") + "\r\n\r\n" + alt);
+  const fn = (n: string) => q(hdr(n));
+  const files = atts.map((a) => [`--${mix}`, `Content-Type: ${a.type}; name=${fn(a.name)}`, `Content-Disposition: attachment; filename=${fn(a.name)}`, "Content-Transfer-Encoding: base64", "", wrap76(a.b64)].join("\r\n")).join("\r\n");
+  return enc.encode(h.join("\r\n") + "\r\n\r\n" + `--${mix}\r\nContent-Type: multipart/alternative; boundary="${bnd}"\r\n\r\n` + alt + files + `\r\n--${mix}--\r\n`);
 }
